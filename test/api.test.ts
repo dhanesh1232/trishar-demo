@@ -1,5 +1,6 @@
 // The server against a fake Sarvam and Claude: every failure the owner could meet on stage.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -87,20 +88,24 @@ test("speech-to-text failing, hanging or hearing nothing: clear message, no hang
   reset();
 });
 
-test("Claude failing or slow: the quick rules answer, with a notice", async () => {
+test("Claude failing or slow: the quick rules answer, tried once more, logged and never shown", async () => {
   fake.mode.claude = "500";
+  const before = fake.calls.claude;
   let r = await final(await say(app.url, sid(), "set a reminder for them"));
   assert.equal(r.success, true);
   assert.equal(r.via, "rules");
-  assert.match(r.notice, /Claude HTTP 500/);
+  assert.equal(r.notice, null, "nothing about Claude reaches the owner");
+  assert.equal(fake.calls.claude, before + 2, "one retry");
+  assert.match(app.logs(), /claude: HTTP 500/);
 
   fake.mode.claude = "hang";
   const t0 = performance.now();
   r = await final(await say(app.url, sid(), "set a reminder for them"));
   const ms = performance.now() - t0;
   assert.equal(r.success, true);
-  assert.match(r.notice, /timed out/);
-  assert.ok(ms < 7000, `took ${ms} ms`);
+  assert.equal(r.notice, null);
+  assert.ok(ms > 7900 && ms < 11_000, `two 4 s tries, took ${ms} ms`);
+  assert.match(app.logs(), /claude: timed out/);
   reset();
 
   r = await final(await say(app.url, sid(), "set a reminder for them"));
@@ -254,10 +259,46 @@ test("not ready until warm-up is done: health 503 and turns refused, then both o
     while (!(await fetch(`${slow.url}/api/health`)).ok && ms < 10_000) (await new Promise((r) => setTimeout(r, 200)), (ms += 200));
     assert.ok(ms < 10_000, "never became ready");
     assert.equal((await say(slow.url, sid(), "yes")).status, 200);
-    assert.match(slow.logs(), /warm-up: 7 of 7 voice calls failed/);
+    assert.match(slow.logs(), /warm-up: 7 of 8 calls failed/); // all voice calls; Claude answered
   } finally {
     await slow.stop();
   }
+});
+
+test("reset demo: reminders cleared, a waiting yes forgotten, session header needed, npm run reset works", async () => {
+  reset();
+  const s = sid();
+  const reminders = async () => (await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length;
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am");
+  await say(app.url, s, "yes");
+  assert.ok((await reminders()) > 0);
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am"); // now waiting for a yes
+
+  assert.equal((await fetch(`${app.url}/api/reset`, { method: "POST" })).status, 400, "no session header, no reset");
+  assert.equal((await fetch(`${app.url}/api/reset`, { method: "POST", headers: { "x-session": sid() } })).status, 200);
+  assert.equal(await reminders(), 0);
+  assert.match((await (await say(app.url, s, "yes")).json()).display, /[Nn]othing/, "the waiting read-back is gone");
+  assert.equal((await (await fetch(`${app.url}/api/pending`)).json()).pending.length, 5, "seed customers intact");
+
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am");
+  await say(app.url, s, "yes");
+  assert.match(execFileSync(process.execPath, ["scripts/reset.ts", app.url]).toString(), /Demo reset/);
+  assert.equal(await reminders(), 0);
+});
+
+test("a turn still running during a reset does not bring back its old read-back", async () => {
+  reset();
+  const s = sid();
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am"); // a read-back waits for yes
+  fake.mode.claude = "hang";
+  const inFlight = say(app.url, s, "set a reminder for them").then(final); // goes to Claude, ~9 s
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await fetch(`${app.url}/api/reset`, { method: "POST", headers: { "x-session": sid() } })).status, 200);
+  const r = await inFlight;
+  assert.equal(r.code, "RESET");
+  reset();
+  assert.match((await (await say(app.url, s, "yes")).json()).display, /[Nn]othing/, "the old read-back stayed gone");
+  assert.equal((await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length, 0);
 });
 
 test("rate limit per visitor: the next turn past the limit gets 429", async () => {

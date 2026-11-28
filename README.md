@@ -6,7 +6,7 @@ A voice assistant demo for small Indian shop owners. It has one flow: ask which 
 
 1. Install Docker with Compose v2.24 or newer. Check with `docker compose version`.
 2. Optional: add API keys (see below). Without them the app starts in demo mode.
-3. Run `docker compose up --build -d --wait`. It returns once the app is healthy: warmed up (voices list, filler sounds, one Sarvam call answered), so the first turn is as quick as the rest. Until then the page says "Getting ready…" and its buttons wait.
+3. Run `docker compose up --build -d --wait`. It returns once the app is healthy: warmed up (voices list, filler sounds, one Sarvam call and one Claude call answered), so the first turn is as quick as the rest. Until then the page says "Getting ready…" and its buttons wait.
 4. Open http://localhost:3000. The voice picker is at http://localhost:3000/voices.
 
 To stop, run `docker compose down`. To follow the logs, `docker compose logs -f`.
@@ -52,7 +52,11 @@ To rebuild the list after changing the reply wording: `docker compose run --rm -
 5. Say "yes" (or avunu, sare, ok) or tap **Yes, save**. Say "no" to cancel.
 6. Trishar saves the reminders and says "Done." They appear under **Saved reminders**.
 
+You can narrow the list by day: "రేపటి ఫాలో అప్స్ ఏమున్నాయో" or "Which follow-ups are due tomorrow?" (only Sunitha), today, overdue, or this week (the next 7 days from today). A following "set reminder for them" then means only the customers just listed.
+
 "Tomorrow" and all times use India time (IST).
+
+**Reset demo** (the small link under the side panel, or at the bottom of the phone's sheet) clears saved reminders and starts the conversation again; from a terminal, `npm run reset` does the same on the running app, Docker included. The spend total is kept, so a reset never lifts the daily cap.
 
 ## The screen
 
@@ -67,8 +71,8 @@ To rebuild the list after changing the reply wording: `docker compose run --rm -
 - **Two lines per reply.** The screen shows digits and dates ("రేపు (29 నవం, ఆది) ఉదయం 10:00"). The voice gets a speech line: Telugu words in Telugu script, English words in English, names in Telugu script for Telugu, and numbers, times and dates as digits that Sarvam reads itself with `enable_preprocessing` ("రేపు ఉదయం 10 గంటలకు"; picked over spelled-out words after listening to both in `samples/`). Each reply has two or three wordings, and the same one never plays twice in a row.
 - **Listening.** The mic stops after 0.9 s of quiet once you have spoken. With no speech in 6 s it sends nothing and says so. It never records past 15 s. Loudness is judged against the room's own level, so background noise alone does not count as speech.
 - **States.** Next to the mic: idle, Listening (pulse, live waveform, timer, "Tap to stop"), Thinking (soft animation while the filler plays) and Speaking (moving bars and a Stop button). Talking over Trishar interrupts it.
-- **Speed.** Clear phrases (yes, no, the pending question, a reminder with a day and time) are read by keyword rules at once. Anything else goes to Claude Haiku 5.5, with a 4.5 s limit; past it the rules answer and the screen says so. While Claude thinks, a short filler plays at once ("హా…", "ఒక్క నిమిషం…", "Hmm…"; never the same twice in a row), held in the page's memory from load. Keyword-rule phrases never get a filler. The voice reply streams, so it starts before it is fully made.
-- **Starting.** `/api/health` answers 503 until the warm-up is done and 200 after; Docker's healthcheck uses it. Turns sent before then get "getting ready". A failed warm-up is logged and the app still opens, so a slow Sarvam never leaves the page stuck.
+- **Speed.** Clear phrases (yes, no, the pending question, a reminder with a day and time) are read by keyword rules at once. Anything else goes to Claude Haiku 5.5: 4 s per try with one retry; if both fail the rules answer. Claude errors are logged only, never shown to the owner. The start-up warm-up makes one Claude call, because the first call to the intent schema after a while takes about 3 s. While Claude thinks, a short filler plays at once ("హా…", "ఒక్క నిమిషం…", "Hmm…"; never the same twice in a row), held in the page's memory from load. Keyword-rule phrases never get a filler. The voice reply streams, so it starts before it is fully made.
+- **Starting.** `/api/health` answers 503 until the warm-up is done and 200 after; Docker's healthcheck uses it. Turns sent before then get "getting ready". A failed warm-up is logged and the app still opens, so a slow Sarvam or Claude never leaves the page stuck.
 - **Failures.** Every error says what to do next and has a Retry button. The text box always works. Speech-to-text times out after 8 s, the voice after 5 s without sound. If a reply cannot play aloud, its text is on screen with "Try voice again"; if a phone blocks autoplay, a "▶ Play reply" button appears.
 - **Limits.** 10 turns a minute and 200 a day per visitor. A daily spend cap (₹200 by default, set by the founder) counts an estimate of Sarvam and Claude spend that errs high; past it the app keeps working in text-only demo mode until midnight IST.
 - **Logs** hold short error codes only: no transcripts, customer names, audio or keys.
@@ -88,10 +92,10 @@ To rebuild the list after changing the reply wording: `docker compose run --rm -
 
 | Check | Command | Latest result |
 |---|---|---|
-| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 25/25 pass |
-| Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, Claude hang with filler, autoplay refused, double tap, bottom sheet, Getting ready on start) | `npm run test:browser` | 14/14 pass, [eval/browser.md](eval/browser.md) |
+| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 28/28 pass |
+| Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, Claude hang with filler, autoplay refused, double tap, bottom sheet, masked phone on one line, reset demo, Getting ready on start) | `npm run test:browser` | 16/16 pass, [eval/browser.md](eval/browser.md) |
 | Screenshots: empty, listening, plan and done at 375 and 1440 px, plus the phone bottom sheet | `node scripts/screens.ts shots/after` | `shots/before/`, `shots/after/` |
-| Eval: 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings | see below | App 15/15 and unseen 5/5; keyword rules alone 15/15 and unseen 0/5, [eval/results.md](eval/results.md) |
+| Eval: 15 utterances (5 Telugu, 5 English, 5 mixed), 5 unseen phrasings, 12 date filters (today, tomorrow, overdue, this week in Telugu, English and mixed) | see below | App 15/15, unseen 5/5, filters 12/12; keyword rules alone 15/15, unseen 0/5, filters 12/12, [eval/results.md](eval/results.md) |
 | Hearing: speech-to-text settings on 60 clips (clean and noisy) | see below | auto-detect + plain transcription 60/60, chosen; both codemix settings 59/60, [eval/hearing.md](eval/hearing.md) |
 | Time to first sound | `npm run latency` (app running) | voice turns: reply sound at a median 0.9 s. Turns that need Claude: filler line at a median 55 ms, reply sound at a median 1.7 s, [eval/latency.md](eval/latency.md) |
 | Before and after audio | see below | [samples/README.md](samples/README.md) |

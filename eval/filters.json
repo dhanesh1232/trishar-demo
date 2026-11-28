@@ -1,0 +1,14 @@
+[
+  { "id": "fl1", "kind": "Filter", "text": "ఈరోజు ఎవరికి ఫాలో అప్ ఉంది?", "expect": { "intent": "list_pending", "range": "today", "lang": "te" } },
+  { "id": "fl2", "kind": "Filter", "text": "Who do I need to follow up with today?", "expect": { "intent": "list_pending", "range": "today", "lang": "en" } },
+  { "id": "fl3", "kind": "Filter", "text": "Eeroju follow-ups evariki unnayi?", "say": "ఈరోజు follow-ups ఎవరికి ఉన్నాయి?", "expect": { "intent": "list_pending", "range": "today", "lang": "te" } },
+  { "id": "fl4", "kind": "Filter", "text": "రేపటి ఫాలో అప్స్ ఏమున్నాయో", "expect": { "intent": "list_pending", "range": "tomorrow", "lang": "te" } },
+  { "id": "fl5", "kind": "Filter", "text": "Which follow-ups are due tomorrow?", "expect": { "intent": "list_pending", "range": "tomorrow", "lang": "en" } },
+  { "id": "fl6", "kind": "Filter", "text": "Repu follow-up evariki undi?", "say": "రేపు follow-up ఎవరికి ఉంది?", "expect": { "intent": "list_pending", "range": "tomorrow", "lang": "te" } },
+  { "id": "fl7", "kind": "Filter", "text": "ఆలస్యమైన ఫాలో అప్స్ ఏవి?", "expect": { "intent": "list_pending", "range": "overdue", "lang": "te" } },
+  { "id": "fl8", "kind": "Filter", "text": "Which follow-ups are overdue?", "expect": { "intent": "list_pending", "range": "overdue", "lang": "en" } },
+  { "id": "fl9", "kind": "Filter", "text": "Overdue follow-ups evarivi?", "say": "Overdue follow-ups ఎవరివి?", "expect": { "intent": "list_pending", "range": "overdue", "lang": "te" } },
+  { "id": "fl10", "kind": "Filter", "text": "ఈ వారం ఫాలో అప్స్ ఎవరికి ఉన్నాయి?", "expect": { "intent": "list_pending", "range": "week", "lang": "te" } },
+  { "id": "fl11", "kind": "Filter", "text": "Show me this week's follow-ups", "expect": { "intent": "list_pending", "range": "week", "lang": "en" } },
+  { "id": "fl12", "kind": "Filter", "text": "Ee vaaram follow-ups cheppu", "say": "ఈ వారం follow-ups చెప్పు", "expect": { "intent": "list_pending", "range": "week", "lang": "te" } }
+]

@@ -171,7 +171,7 @@ await check("Speech-to-text fails: message + Retry, then Retry works", async () 
   }
 });
 
-await check("Claude hangs: a filler plays within 0.5 s, then the quick rules answer with a notice", async () => {
+await check("Claude hangs: a filler plays within 0.5 s, then the quick rules answer; no Claude note", async () => {
   const { browser, page } = await open();
   try {
     fake.mode.claude = "hang";
@@ -181,15 +181,15 @@ await check("Claude hangs: a filler plays within 0.5 s, then the quick rules ans
     await page.press("#text", "Enter");
     await idle(page);
     const s = (Date.now() - t0) / 1000;
-    const note = await last(page, "#log .note");
-    must(/timed out/.test(note ?? ""), `note: ${note}`);
+    must(!/Claude|timed out/.test((await page.locator("#log").textContent()) ?? ""), "a Claude note reached the owner");
+    must(/[Ww]hen|day and time|ఎప్పుడు/.test((await last(page, "#log .bot")) ?? ""), "no reply from the rules");
     must(await alive(page), "buttons dead");
     const played = (await page.evaluate(() => (window as any).played)) as { src: string; at: number }[];
     const fill = played.find((p) => isFiller(p.src));
     must(fill, "no filler played");
     const fillMs = fill!.at - t0;
     must(fillMs < 500, `filler started after ${fillMs} ms`);
-    return `filler started ${fillMs} ms after sending; answered in ${s.toFixed(1)} s; "${note}"`;
+    return `filler started ${fillMs} ms after sending; the rules answered in ${s.toFixed(1)} s with no note`;
   } finally {
     await browser.close();
   }
@@ -269,11 +269,52 @@ await check("Phone: follow-ups and reminders open as a bottom sheet; Escape clos
     await page.locator("#sheet #pending li").first().waitFor({ timeout: 3000 });
     const rows = await page.locator("#sheet #pending li").count();
     const last4 = await page.locator("#sheet #pending li small").first().textContent();
-    must(rows === 5 && /•••• \d{4}$/.test(last4 ?? ""), `rows ${rows}, "${last4}"`);
+    must(rows === 5 && /••••\s\d{4}$/.test(last4 ?? ""), `rows ${rows}, "${last4}"`);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !(document.getElementById("sheet") as HTMLDialogElement).open);
     must(!(await page.locator("#pending").isVisible()), "still open after Escape");
     return `${rows} follow-ups with last 4 digits only; Escape closed it`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Masked phone stays on one line at 320, 375, 1024 and 1440 px", async () => {
+  const { browser, page } = await open();
+  try {
+    const seen: string[] = [];
+    for (const width of [320, 375, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      if (await page.locator("#lists").isVisible()) await page.click("#lists");
+      await page.locator("#pending .phone").first().waitFor();
+      const lines = await page.evaluate(() => [...document.querySelectorAll("#pending .phone")].map((e) => e.getClientRects().length));
+      must(lines.length === 5 && lines.every((n) => n === 1), `at ${width} px: ${lines}`);
+      if (await page.locator("#sheet").evaluate((d) => (d as HTMLDialogElement).open)) await page.keyboard.press("Escape");
+      seen.push(`${width}`);
+    }
+    return `all 5 masked numbers on one line at ${seen.join(", ")} px`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Reset demo (from the phone's sheet): asks first, then reminders are cleared", async () => {
+  const { browser, page } = await open();
+  try {
+    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am
+    await idle(page);
+    await page.click(".plan button >> text=Yes, save");
+    await idle(page);
+    must((await page.locator("#count").textContent()) !== "0", "nothing saved to reset");
+    let asked = "";
+    page.once("dialog", (d) => ((asked = d.message()), d.accept()));
+    await page.click("#lists");
+    const reloaded = page.waitForEvent("load"); // before the click, so a quick reload is not missed
+    await page.click("#sheet #reset");
+    await reloaded;
+    await page.waitForFunction(() => !document.getElementById("mic")!.hidden && document.getElementById("count")!.textContent === "0");
+    must(/Reset the demo\?/.test(asked), `confirm text: ${asked}`);
+    return `asked "${asked.split("?")[0]}?", then 0 saved reminders after the reload`;
   } finally {
     await browser.close();
   }

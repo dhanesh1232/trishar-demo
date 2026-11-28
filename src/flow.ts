@@ -5,11 +5,13 @@ import { randomUUID } from "node:crypto";
 import { shownWhen, spokenWhen } from "./words.ts";
 
 export type Lang = "te" | "en";
+export type Range = "all" | "today" | "tomorrow" | "overdue" | "week";
 export type Intent = {
   intent: "list_pending" | "set_reminder" | "confirm" | "cancel" | "unknown";
   date: string | null; // YYYY-MM-DD, India time
   time: string | null; // HH:MM, 24-hour
   lang: Lang;
+  range?: Range; // which follow-ups list_pending means; "all" when no day was said
 };
 export type Customer = { id: string; name: string; name_te: string; phone: string; followUp: boolean; dueInDays?: number };
 export type Reminder = {
@@ -21,6 +23,7 @@ export type Reminder = {
 };
 export type Session = {
   proposal?: { customers: Customer[]; at: string };
+  listed?: string[]; // ids in the last list: who "them" means
   last?: Record<string, number>; // wording used last time, per reply
 };
 /** `display` goes on the screen; `speech` goes to the voice. */
@@ -40,6 +43,20 @@ export function istInstant(date: string, time: string): Date | null {
   return Number.isNaN(at.getTime()) || istDate(at) !== date ? null : at; // rejects 30 Feb
 }
 
+// Which pending follow-ups a range covers, by days until due (below 0 is overdue).
+// "This week" is the next 7 days from today.
+export const IN_RANGE: Record<Range, (days: number) => boolean> = {
+  all: () => true,
+  today: (d) => d === 0,
+  tomorrow: (d) => d === 1,
+  overdue: (d) => d < 0,
+  week: (d) => d >= 0 && d <= 6,
+};
+const SCOPE: Record<Lang, Record<Range, string>> = {
+  en: { all: "pending", today: "due today", tomorrow: "due tomorrow", overdue: "overdue", week: "due this week" },
+  te: { all: "pending", today: "ఈరోజు", tomorrow: "రేపు", overdue: "గడువు దాటిన", week: "ఈ వారం" },
+};
+
 // Values a template fills in. Each reply is rendered twice from the same wording: for the
 // screen and for the voice. Only `when` differs; the voice reads the digits itself.
 type Fill = {
@@ -48,6 +65,7 @@ type Fill = {
   who: string; // "5 మంది"
   count: string; // "5"
   when: string; // "రేపు (29 నవం, ఆది) ఉదయం 10:00 కి" on screen, "రేపు ఉదయం 10 గంటలకు" spoken
+  scope: string; // "due tomorrow" / "రేపు", for a filtered list
 };
 type Wording = (f: Fill) => string;
 
@@ -63,6 +81,12 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `${f.names}. ${f.n === 1 ? "That's the one" : `That's ${f.who}`} waiting for a follow-up.`,
     ],
     nonePending: [() => "No pending follow-ups right now. You're all caught up.", () => "Nobody is waiting for a follow-up today."],
+    pendingIn: [
+      (f) => `${f.n === 1 ? "1 follow-up" : `${f.who} follow-ups`} ${f.scope}: ${f.names}.`,
+      (f) => `${f.names}. ${f.n === 1 ? "That's the one" : `That's ${f.who}`} ${f.scope}.`,
+    ],
+    noneIn: [(f) => `No follow-ups ${f.scope}.`, (f) => `Nothing ${f.scope} right now.`],
+    nobodyListed: [() => "That list was empty, so there's no one to remind. Ask me who has pending follow-ups."],
     askWhen: [() => "When should I remind you? You can say, tomorrow at ten.", () => "Sure. What day and time?"],
     past: [() => "That time has already gone. Tell me a later time.", () => "That's in the past. Please pick a later time."],
     readBack: [
@@ -92,6 +116,12 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => (f.n === 1 ? `${f.names} కి follow-up చేయాలి.` : `${f.names}. వీళ్ళందరికీ follow-up చేయాలి.`),
     ],
     nonePending: [() => "ఇప్పుడు ఎవరికీ follow-up pending లేదు.", () => "అందరికీ follow-up అయిపోయింది. ఏమీ pending లేదు."],
+    pendingIn: [
+      (f) => `${f.scope} ${f.n === 1 ? "ఒక్కరికే" : `${f.who} కి`} follow-up ఉంది. ${f.names}.`,
+      (f) => `${f.names}. ${f.scope} follow-up ${f.n === 1 ? "వీరికే" : "వీళ్ళకి"}.`,
+    ],
+    noneIn: [(f) => `${f.scope} ఎవరికీ follow-up లేదు.`, (f) => `${f.scope} follow-ups ఏమీ లేవు.`],
+    nobodyListed: [() => "ఆ list లో ఎవరూ లేరు, అందుకే reminder పెట్టలేను. ముందు pending follow-ups ఎవరికి ఉన్నాయో అడగండి."],
     askWhen: [() => "ఎప్పుడు గుర్తు చేయాలి? రేపు పది గంటలకు, అలా చెప్పండి.", () => "సరే. ఏ రోజు, ఏ టైమ్ కి?"],
     past: [() => "ఆ టైమ్ అయిపోయింది. ఇంకొంచెం తర్వాతి టైమ్ చెప్పండి.", () => "అది ఇప్పటికే దాటిపోయింది. వేరే టైమ్ చెప్పండి."],
     readBack: [
@@ -125,7 +155,7 @@ export function respond(
   { rng = Math.random }: Options = {},
 ): Reply {
   const lang = it.lang;
-  const say = (key: string, chosen: Customer[] = [], at?: Date): Reply => {
+  const say = (key: string, chosen: Customer[] = [], at?: Date, range: Range = "all"): Reply => {
     const options = WORDINGS[lang][key];
     // Never the same wording twice in a row for the same reply.
     const last = s.last?.[key];
@@ -135,7 +165,7 @@ export function respond(
     const names = chosen.map((c) => (lang === "te" ? c.name_te : c.name));
     const list = lang === "te" ? names.join(", ") : new Intl.ListFormat("en-IN", { type: "conjunction" }).format(names);
     const n = chosen.length;
-    const fill = { names: list, n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n) };
+    const fill = { names: list, n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n), scope: SCOPE[lang][range] };
     return {
       display: options[i]({ ...fill, when: at ? shownWhen(at, now, lang) + (lang === "te" ? " కి" : "") : "" }),
       speech: options[i]({ ...fill, when: at ? spokenWhen(at, now, lang) : "" }),
@@ -144,18 +174,25 @@ export function respond(
   const due = customers.filter((c) => c.followUp);
 
   switch (it.intent) {
-    case "list_pending":
+    case "list_pending": {
       delete s.proposal;
-      return due.length ? say("pending", due) : say("nonePending");
+      const range = it.range ?? "all";
+      const shown = due.filter((c) => IN_RANGE[range](c.dueInDays ?? 0));
+      s.listed = shown.map((c) => c.id);
+      if (range === "all") return shown.length ? say("pending", shown) : say("nonePending");
+      return shown.length ? say("pendingIn", shown, undefined, range) : say("noneIn", [], undefined, range);
+    }
 
     case "set_reminder": {
       delete s.proposal;
-      if (!due.length) return say("nonePending");
+      // "Them" is whoever the last list named; before any list, everyone due.
+      const targets = s.listed ? due.filter((c) => s.listed!.includes(c.id)) : due;
+      if (!targets.length) return say(s.listed ? "nobodyListed" : "nonePending");
       const at = it.date && it.time ? istInstant(it.date, it.time) : null;
       if (!at) return say("askWhen");
       if (at <= now) return say("past");
-      s.proposal = { customers: due, at: at.toISOString() };
-      return say("readBack", due, at);
+      s.proposal = { customers: targets, at: at.toISOString() };
+      return say("readBack", targets, at);
     }
 
     case "confirm": {
