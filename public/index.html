@@ -16,6 +16,7 @@
       --brand-text: #ffffff;
       --me: #0f766e;
       --me-text: #ffffff;
+      --me-muted: #cdeee9;
       --bot: #ffffff;
       --warn-bg: #fff4d6;
       --warn-text: #6b4a00;
@@ -35,6 +36,7 @@
         --brand-text: #062a26;
         --me: #115e59;
         --me-text: #f0fdfa;
+        --me-muted: #99f6e4;
         --bot: #1b1f1e;
         --warn-bg: #3a2f10;
         --warn-text: #fde68a;
@@ -70,10 +72,17 @@
     #log { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 8px 0; display: flex; flex-direction: column; gap: 8px; }
     #log li { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
     #log .me { align-self: flex-end; background: var(--me); color: var(--me-text); border-bottom-right-radius: 4px; }
+    #log .me small { display: block; color: var(--me-muted); font-size: .78rem; }
     #log .bot { align-self: flex-start; background: var(--bot); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
     #log .err { align-self: flex-start; background: var(--err-bg); color: var(--err-text); border-radius: 12px; }
-    #log .note { align-self: center; color: var(--muted); font-size: .85rem; padding: 2px 8px; }
+    #log .note { align-self: center; color: var(--muted); font-size: .85rem; padding: 2px 8px; text-align: center; }
     #log .wait { color: var(--muted); font-style: italic; }
+    #log li button {
+      display: inline-block; margin: 8px 8px 0 0; min-height: 40px; padding: 6px 14px; border-radius: 20px; font: inherit; font-size: .9rem;
+      border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer;
+    }
+    #state { min-height: 1.5em; margin: 0; color: var(--muted); font-size: .9rem; text-align: center; }
+    #state button { font: inherit; color: var(--brand); background: none; border: 0; text-decoration: underline; cursor: pointer; min-height: 32px; }
     .chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 8px; }
     .chips button {
       flex: none; min-height: 44px; padding: 8px 14px; border-radius: 22px;
@@ -81,6 +90,7 @@
     }
     .chips.confirm button { font-weight: 600; min-width: 96px; }
     .chips.confirm button:first-child { background: var(--brand); color: var(--brand-text); }
+    .chips button:disabled { opacity: .5; cursor: progress; }
     form { display: flex; gap: 8px; align-items: center; padding: 8px 0 12px; border-top: 1px solid var(--line); }
     form input {
       flex: 1; min-width: 0; min-height: 48px; padding: 10px 14px; border-radius: 24px;
@@ -121,6 +131,7 @@
       <li class="bot">నమస్తే! Ask me which customers have pending follow-ups.</li>
     </ol>
 
+    <p id="state" aria-live="polite"></p>
     <div class="chips" id="chips" role="group" aria-label="Quick replies"></div>
 
     <form id="form">
@@ -142,7 +153,7 @@
 
   <script>
     const $ = (id) => document.getElementById(id);
-    const log = $("log"), chips = $("chips"), mic = $("mic"), input = $("text"), send = $("send"), player = $("player");
+    const log = $("log"), chips = $("chips"), mic = $("mic"), input = $("text"), send = $("send"), player = $("player"), state = $("state");
     // Random hex id per page load; works on plain http too, where crypto.randomUUID does not.
     const sid = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
@@ -152,7 +163,10 @@
       ["Set reminder for them tomorrow at 10 am"],
     ];
     const CONFIRM_CHIPS = [["Yes, save", "yes"], ["No", "no"]];
-    let busy = false, unlocked = false, recorder = null;
+    // Listening: stop after this much quiet once speech has started, give up if no speech at
+    // all, and never record past the limit Sarvam's quick transcription takes comfortably.
+    const QUIET_MS = 900, NO_SPEECH_MS = 6000, MAX_MS = 15000, TURN_TIMEOUT_MS = 20000;
+    let busy = false, unlocked = false, rec = null, lastTap = -Infinity;
 
     function bubble(cls, text) {
       const li = document.createElement("li");
@@ -163,25 +177,39 @@
       return li;
     }
 
+    function button(parent, label, onclick) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.onclick = onclick;
+      parent.append(b);
+      return b;
+    }
+
+    // One line under the chat says what Trishar is doing, with a way out where there is one.
+    function setState(text, action) {
+      state.replaceChildren(text);
+      if (action) {
+        state.append(" ");
+        button(state, action[0], action[1]);
+      }
+    }
+
     function setChips(awaiting) {
       chips.className = awaiting ? "chips confirm" : "chips";
-      chips.replaceChildren(...(awaiting ? CONFIRM_CHIPS : IDLE_CHIPS).map(([label, say]) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = label;
-        b.onclick = () => turn(say ?? label);
-        return b;
-      }));
+      chips.replaceChildren();
+      for (const [label, say] of awaiting ? CONFIRM_CHIPS : IDLE_CHIPS) button(chips, label, () => turn(say ?? label));
     }
 
     function setBusy(on) {
       busy = on;
       send.disabled = on;
-      mic.disabled = on && mic.getAttribute("aria-pressed") !== "true";
+      mic.disabled = on;
+      mic.setAttribute("aria-label", on ? "Thinking" : "Tap to speak");
       chips.querySelectorAll("button").forEach((b) => (b.disabled = on));
     }
 
-    // iOS only lets audio play later if it was started inside a tap once.
+    // iOS lets audio play later only if it was started inside a tap once.
     function unlockAudio() {
       if (unlocked) return;
       unlocked = true;
@@ -189,47 +217,87 @@
       player.play().catch(() => {});
     }
 
-    async function api(path, init) {
-      const res = await fetch(path, init);
-      const body = await res.json().catch(() => ({ success: false, error: `Server error (${res.status}).` }));
-      if (!body.success) throw new Error(body.error || `Server error (${res.status}).`);
-      return body;
+    function stopSpeaking() {
+      player.pause();
+      player.removeAttribute("src");
+      setState("");
     }
 
-    async function turn(input) {
+    function speak(id, where) {
+      player.src = `/api/speech/${id}`;
+      player.onplaying = () => setState("Speaking…", ["Stop", stopSpeaking]);
+      player.onended = () => setState("");
+      player.onerror = () => {
+        setState("");
+        const n = bubble("note", "The voice reply didn't play. The text is above.");
+        button(n, "Try voice again", () => (n.remove(), speak(id, where)));
+      };
+      player.play().catch((err) => {
+        if (err.name !== "NotAllowedError") return; // load errors land in onerror
+        // Autoplay blocked (iOS without an earlier tap): one tap plays it.
+        setState("");
+        const b = button(where, "▶ Play reply", () => (b.remove(), unlockAudio(), speak(id, where)));
+      });
+    }
+
+    async function api(path, init = {}) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), TURN_TIMEOUT_MS);
+      try {
+        const res = await fetch(path, { ...init, signal: ctl.signal });
+        const body = await res.json().catch(() => ({ success: false, error: `Server error (${res.status}). Tap Retry.` }));
+        if (!body.success) throw Object.assign(new Error(body.error || `Server error (${res.status}).`), { code: body.code });
+        return body;
+      } catch (err) {
+        if (err.name === "AbortError") throw new Error("That took too long. Tap Retry, or type instead.");
+        if (err instanceof TypeError) throw new Error("Can't reach the Trishar server. Check the connection and tap Retry.");
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function turn(said, mine) {
       if (busy) return;
       unlockAudio();
+      stopSpeaking();
       setBusy(true);
-      const isText = typeof input === "string";
-      const mine = bubble("me", isText ? input : "🎤 …");
-      const wait = bubble("bot wait", "Thinking…");
+      setState("Thinking…");
+      const isText = typeof said === "string";
+      mine = mine ?? bubble("me", isText ? said : "🎤 …");
+      const wait = bubble("bot wait", "…");
       try {
-        let init = { method: "POST", headers: { "x-session": sid } };
+        const init = { method: "POST", headers: { "x-session": sid } };
         if (isText) {
           init.headers["content-type"] = "application/json";
-          init.body = JSON.stringify({ text: input });
+          init.body = JSON.stringify({ text: said });
         } else {
           init.body = new FormData();
-          init.body.append("audio", input, "turn");
+          init.body.append("audio", said, "turn");
         }
         const r = await api("/api/turn", init);
-        mine.textContent = r.heard;
-        wait.className = "bot";
-        wait.textContent = r.reply;
-        wait.lang = r.lang;
-        wait.scrollIntoView({ block: "end" }); // the reply is longer than "Thinking…"
-        if (r.notice) bubble("note", r.notice);
-        if (r.audio) {
-          player.src = "data:audio/wav;base64," + r.audio;
-          player.play().catch(() => bubble("note", "Tap anywhere, then the next reply will play aloud."));
+        if (r.voiced) {
+          const small = document.createElement("small");
+          small.textContent = "Heard as:";
+          mine.replaceChildren(small, r.heard);
         }
+        wait.className = "bot";
+        wait.textContent = r.display;
+        wait.lang = r.lang;
+        wait.scrollIntoView({ block: "end" }); // the reply is longer than "…"
+        if (r.notice) bubble("note", r.notice);
         setChips(r.awaitingConfirm);
         if (r.saved) loadReminders();
+        setState("");
+        if (r.speechId) speak(r.speechId, wait);
       } catch (err) {
-        if (!isText) mine.textContent = "🎤";
+        if (!isText && mine.textContent === "🎤 …") mine.textContent = "🎤";
         wait.className = "err";
-        wait.textContent = err instanceof TypeError ? "Can't reach the Trishar server. Is it running?" : err.message;
+        wait.textContent = err.message;
+        const retryable = !["VOICE_OFF", "CAPPED", "BAD_AUDIO_TYPE", "BAD_TEXT", "NO_SPEECH"].includes(err.code);
+        if (retryable) button(wait, "Retry", () => (wait.remove(), turn(said, mine)));
         wait.scrollIntoView({ block: "end" });
+        setState("");
       } finally {
         setBusy(false);
       }
@@ -257,30 +325,74 @@
       mic.setAttribute("aria-label", on ? "Tap to stop and send" : "Tap to speak");
     }
 
-    mic.onclick = async () => {
-      unlockAudio();
-      if (recorder?.state === "recording") return recorder.stop();
-      if (!navigator.mediaDevices?.getUserMedia) {
+    // Records one utterance. Stops on its own after a short quiet once speech started, and
+    // sends nothing if no speech came at all. Loudness is judged against the room's own level,
+    // measured in the first moment, so a noisy shop does not count as speech.
+    async function listen() {
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
         return bubble("err", "The microphone needs https or localhost. Please type instead.");
       }
       let stream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       } catch {
-        return bubble("err", "Microphone access was blocked. Allow it in the browser, or type instead.");
+        return bubble("err", "Microphone access was blocked. Allow it in the browser settings, or type instead.");
       }
+      const ctx = new AudioContext();
+      const meter = ctx.createAnalyser();
+      meter.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(meter);
+      const samples = new Float32Array(meter.fftSize);
       const chunks = [];
-      recorder = new MediaRecorder(stream);
+      const recorder = new MediaRecorder(stream);
+      const started = performance.now();
+      let floor = null, spoke = false, quietSince = null, why = "manual";
       recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      const end = (reason) => {
+        if (recorder.state !== "recording") return;
+        why = reason;
+        recorder.stop();
+      };
+      rec = { stop: () => end("manual") };
+      const timer = setInterval(() => {
+        meter.getFloatTimeDomainData(samples);
+        const level = Math.sqrt(samples.reduce((a, x) => a + x * x, 0) / samples.length);
+        const t = performance.now() - started;
+        if (t < 300) floor = Math.max(floor ?? 0, level);
+        const loud = level > Math.max(0.015, (floor ?? 0) * 2.5);
+        if (loud) (spoke = true), (quietSince = null);
+        else if (spoke) quietSince ??= t;
+        if (spoke && quietSince !== null && t - quietSince > QUIET_MS) end("quiet");
+        else if (!spoke && t > NO_SPEECH_MS) end("nothing");
+        else if (t > MAX_MS) end("long");
+      }, 50);
       recorder.onstop = () => {
+        clearInterval(timer);
         stream.getTracks().forEach((t) => t.stop());
+        ctx.close();
+        rec = null;
         setMic(false);
+        if (why === "nothing") {
+          setState("");
+          return bubble("note", "I didn't hear anything. Tap the mic and speak, or type.");
+        }
+        if (why === "long") bubble("note", "I stopped listening after 15 seconds.");
         turn(new Blob(chunks, { type: recorder.mimeType }));
       };
-      recorder.start();
+      recorder.start(250);
       setMic(true);
-      // Sarvam's quick speech-to-text takes short clips; one question fits in 15 s.
-      setTimeout(() => recorder?.state === "recording" && recorder.stop(), 15000);
+      setState("Listening… tap the mic to stop");
+    }
+
+    mic.onclick = () => {
+      const now = performance.now();
+      if (now - lastTap < 400) return; // a double tap is one tap
+      lastTap = now;
+      unlockAudio();
+      if (rec) return rec.stop();
+      if (busy) return;
+      stopSpeaking(); // talking over Trishar interrupts it
+      listen();
     };
 
     $("form").onsubmit = (e) => {
@@ -297,12 +409,14 @@
       try {
         const s = await api("/api/status");
         const banners = [];
-        if (!s.claude) banners.push("Demo mode: ANTHROPIC_API_KEY missing, so replies are samples. Add it to .env.");
-        if (!s.voice) banners.push("Voice off: SARVAM_API_KEY missing. Type instead.");
+        if (s.capped) banners.push("Today's spend limit is reached: text-only demo mode until midnight.");
+        if (s.claudeMissing) banners.push("Demo mode: ANTHROPIC_API_KEY missing, so replies use quick rules. Add it to .env.");
+        if (s.voiceMissing) banners.push("Voice off: SARVAM_API_KEY missing. Type instead.");
         $("banners").replaceChildren(...banners.map((t) => Object.assign(document.createElement("p"), { className: "banner", textContent: t })));
         mic.hidden = !s.voice || !window.MediaRecorder;
       } catch (err) {
-        bubble("err", "Can't reach the Trishar server. Is it running?");
+        const e = bubble("err", err.message);
+        button(e, "Reload", () => location.reload());
       }
     })();
   </script>

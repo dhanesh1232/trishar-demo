@@ -1,0 +1,214 @@
+// The server against a fake Sarvam and Claude: every failure the owner could meet on stage.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { KEYS, startApp } from "./app.ts";
+import { startFake, type Fake } from "./fake-upstream.ts";
+
+let fake: Fake;
+let app: Awaited<ReturnType<typeof startApp>>;
+const sid = () => randomBytes(16).toString("hex");
+
+const say = (url: string, session: string, text: string) =>
+  fetch(`${url}/api/turn`, { method: "POST", headers: { "x-session": session, "content-type": "application/json" }, body: JSON.stringify({ text }) });
+function speak(url: string, session: string, words: string, type = "audio/webm") {
+  const form = new FormData();
+  form.append("audio", new Blob([`say:${words}`], { type }), "turn");
+  return fetch(`${url}/api/turn`, { method: "POST", headers: { "x-session": session }, body: form });
+}
+const timed = async <T>(p: Promise<T>) => {
+  const t0 = performance.now();
+  const value = await p;
+  return { value, ms: performance.now() - t0 };
+};
+
+before(async () => {
+  fake = await startFake();
+  app = await startApp(fake.url);
+});
+after(async () => {
+  await app?.stop();
+  await fake?.close();
+});
+const reset = () => Object.assign(fake.mode, { stt: "ok", tts: "ok", claude: "ok" });
+
+test("voice turn: heard text, reply, and audio that streams and answers byte ranges", async () => {
+  reset();
+  const r = await (await speak(app.url, sid(), "Which customers have pending follow-ups?")).json();
+  assert.equal(r.success, true);
+  assert.equal(r.voiced, true);
+  assert.equal(r.heard, "Which customers have pending follow-ups?");
+  assert.match(r.display, /Ramesh/);
+  assert.equal(r.via, "rules", "a clear phrase skips Claude");
+  const audio = await fetch(`${app.url}/api/speech/${r.speechId}`);
+  assert.equal(audio.status, 200);
+  assert.equal(audio.headers.get("content-type"), "audio/mpeg");
+  assert.equal((await audio.arrayBuffer()).byteLength, 4 * 4096);
+  const probe = await fetch(`${app.url}/api/speech/${r.speechId}`, { headers: { range: "bytes=0-1" } });
+  assert.equal(probe.status, 206);
+  assert.equal(probe.headers.get("content-range"), `bytes 0-1/${4 * 4096}`);
+  assert.equal(fake.calls.tts, 1, "replays reuse the clip; Sarvam is paid once");
+});
+
+test("keys never reach the browser: page, scripts and every API response", async () => {
+  reset();
+  const s = sid();
+  const bodies = await Promise.all(["/", "/voices.html", "/api/status", "/api/reminders"].map((p) => fetch(app.url + p).then((r) => r.text())));
+  const t = await (await say(app.url, s, "set a reminder for them")).text();
+  const v = await (await speak(app.url, s, "Which customers have pending follow-ups?")).json();
+  const a = Buffer.from(await (await fetch(`${app.url}/api/speech/${v.speechId}`)).arrayBuffer()).toString("latin1");
+  for (const text of [...bodies, t, JSON.stringify(v), a]) {
+    assert.ok(!text.includes(KEYS.sarvam) && !text.includes(KEYS.anthropic));
+  }
+});
+
+test("speech-to-text failing, hanging or hearing nothing: clear message, no hang", async () => {
+  fake.mode.stt = "500";
+  let r = await speak(app.url, sid(), "hello");
+  assert.equal(r.status, 502);
+  assert.equal((await r.json()).code, "STT_FAILED");
+
+  fake.mode.stt = "hang";
+  const hung = await timed(speak(app.url, sid(), "hello"));
+  assert.equal(hung.value.status, 502);
+  assert.equal((await hung.value.json()).code, "STT_TIMEOUT");
+  assert.ok(hung.ms < 10_000, `took ${hung.ms} ms`);
+
+  fake.mode.stt = "empty";
+  r = await speak(app.url, sid(), "");
+  assert.equal(r.status, 422);
+  assert.equal((await r.json()).code, "NO_SPEECH");
+  reset();
+});
+
+test("Claude failing or slow: the quick rules answer, with a notice", async () => {
+  fake.mode.claude = "500";
+  let r = await (await say(app.url, sid(), "set a reminder for them")).json();
+  assert.equal(r.success, true);
+  assert.equal(r.via, "rules");
+  assert.match(r.notice, /Claude HTTP 500/);
+
+  fake.mode.claude = "hang";
+  const hung = await timed(say(app.url, sid(), "set a reminder for them"));
+  r = await hung.value.json();
+  assert.equal(r.success, true);
+  assert.match(r.notice, /timed out/);
+  assert.ok(hung.ms < 7000, `took ${hung.ms} ms`);
+  reset();
+
+  r = await (await say(app.url, sid(), "set a reminder for them")).json();
+  assert.equal(r.via, "claude", "an unclear phrase goes to Claude when it is up");
+});
+
+test("text-to-speech failing or hanging: the text still arrives, audio fails fast, retry works", async () => {
+  fake.mode.tts = "500";
+  const r = await (await say(app.url, sid(), "which customers have pending follow-ups")).json();
+  assert.equal(r.success, true);
+  assert.match(r.display, /Ramesh/);
+  let audio = await fetch(`${app.url}/api/speech/${r.speechId}`);
+  assert.equal(audio.status, 502);
+  assert.equal((await audio.json()).code, "TTS_FAILED");
+  reset();
+  audio = await fetch(`${app.url}/api/speech/${r.speechId}`);
+  assert.equal(audio.status, 200, "the next request tries the clip again");
+
+  fake.mode.tts = "hang";
+  const r2 = await (await say(app.url, sid(), "which customers have pending follow-ups")).json();
+  const hung = await timed(fetch(`${app.url}/api/speech/${r2.speechId}`));
+  assert.equal(hung.value.status, 502);
+  assert.ok(hung.ms < 7000, `took ${hung.ms} ms`);
+  reset();
+});
+
+test("yes with nothing pending, yes twice, cancel: saved exactly once", async () => {
+  reset();
+  const s = sid();
+  const turn = async (text: string) => (await say(app.url, s, text)).json();
+  assert.match((await turn("yes")).display, /[Nn]othing/);
+  assert.equal((await turn("Set reminder for them tomorrow at 10 am")).awaitingConfirm, true);
+  assert.equal((await turn("no")).awaitingConfirm, false);
+  await turn("Set reminder for them tomorrow at 10 am");
+  const yes = await turn("yes");
+  assert.equal(yes.saved, true);
+  assert.match(yes.display, /^Done/);
+  const again = await turn("yes");
+  assert.equal(again.saved, false);
+  const { reminders } = await (await fetch(`${app.url}/api/reminders`)).json();
+  assert.equal(reminders.length, 5);
+});
+
+test("double tap: a second turn for the same session while one is running is refused", async () => {
+  reset();
+  fake.mode.claude = "hang";
+  const s = sid();
+  const [a, b] = await Promise.all([say(app.url, s, "set a reminder for them"), new Promise((r) => setTimeout(r, 100)).then(() => say(app.url, s, "set a reminder for them"))]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  reset();
+});
+
+test("bad input is refused with a clear code", async () => {
+  let r = await fetch(`${app.url}/api/turn`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"text":"hi"}' });
+  assert.equal((await r.json()).code, "BAD_SESSION");
+  r = await say(app.url, sid(), "");
+  assert.equal((await r.json()).code, "BAD_TEXT");
+  r = await speak(app.url, sid(), "hello", "video/x-msvideo");
+  assert.equal((await r.json()).code, "BAD_AUDIO_TYPE");
+  const form = new FormData();
+  form.append("audio", new Blob([new Uint8Array(6 * 1024 * 1024)], { type: "audio/webm" }), "turn");
+  r = await fetch(`${app.url}/api/turn`, { method: "POST", headers: { "x-session": sid() }, body: form });
+  assert.equal(r.status, 413);
+});
+
+test("voices page samples: only listed voices and replies, made once then served from disk", async () => {
+  reset();
+  const url = `${app.url}/api/voice-sample?voice=${encodeURIComponent("bulbul:v3/anand")}&reply=list-te`;
+  const before = fake.calls.tts;
+  const first = await fetch(url);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("content-type"), "audio/mpeg");
+  assert.equal((await fetch(url)).status, 200);
+  assert.equal(fake.calls.tts, before + 1, "second play comes from disk");
+  assert.equal((await fetch(url, { headers: { range: "bytes=0-1" } })).status, 206);
+  assert.equal((await fetch(`${app.url}/api/voice-sample?voice=bulbul:v3/nobody&reply=list-te`)).status, 404);
+  assert.equal((await fetch(`${app.url}/api/voice-sample?voice=${encodeURIComponent("bulbul:v3/anand")}&reply=anything`)).status, 404);
+});
+
+test("logs hold no customer names, no transcripts and no keys", () => {
+  const logs = app.logs();
+  const customers = JSON.parse(readFileSync("data/customers.json", "utf8")) as { name: string; name_te: string }[];
+  for (const c of customers) assert.ok(!logs.includes(c.name) && !logs.includes(c.name_te), `log mentions ${c.name}`);
+  for (const s of ["pending follow-ups", "reminder for them", KEYS.sarvam, KEYS.anthropic]) assert.ok(!logs.includes(s), `log has "${s}"`);
+  assert.match(logs, /stt: timed out/, "errors are logged as codes");
+});
+
+test("rate limit per visitor: the next turn past the limit gets 429", async () => {
+  const limited = await startApp(fake.url, { TURNS_PER_MINUTE: "3" });
+  try {
+    const statuses = [];
+    for (let i = 0; i < 4; i++) statuses.push((await say(limited.url, sid(), "yes")).status);
+    assert.deepEqual(statuses, [200, 200, 200, 429]);
+  } finally {
+    await limited.stop();
+  }
+});
+
+test("daily spend cap: past it the app keeps working in text-only demo mode", async () => {
+  reset();
+  const capped = await startApp(fake.url, { DAILY_SPEND_CAP_INR: "0.05" });
+  try {
+    const first = await (await speak(capped.url, sid(), "Which customers have pending follow-ups?")).json();
+    assert.equal(first.success, true);
+    const status = await (await fetch(`${capped.url}/api/status`)).json();
+    assert.equal(status.capped, true);
+    assert.equal(status.voice, false);
+    const text = await (await say(capped.url, sid(), "which customers have pending follow-ups")).json();
+    assert.equal(text.success, true);
+    assert.equal(text.speechId, null);
+    assert.match(text.notice, /spend limit/);
+    const voice = await speak(capped.url, sid(), "hello");
+    assert.equal((await voice.json()).code, "CAPPED");
+  } finally {
+    await capped.stop();
+  }
+});

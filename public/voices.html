@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trishar Voices</title>
+  <style>
+    :root {
+      --bg: #f6f7f5; --surface: #ffffff; --text: #1c1f1e; --muted: #5b6360; --line: #dfe3e0;
+      --brand: #0f766e; --brand-text: #ffffff; --now: #fff4d6; --focus: #f59e0b; --err: #8a1c1c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #111413; --surface: #1b1f1e; --text: #eef1ef; --muted: #a3aca8; --line: #2e3432; --brand: #2dd4bf; --brand-text: #062a26; --now: #3a2f10; --err: #fecaca; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Telugu", sans-serif; }
+    main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+    h1 { margin: 0 0 4px; font-size: 1.4rem; color: var(--brand); }
+    h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+    p { margin: 0 0 8px; color: var(--muted); }
+    .replies { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 12px 0; }
+    .replies dt { font-weight: 600; }
+    .replies dd { margin: 0 0 6px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+    article { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+    article.now { background: var(--now); }
+    article h3 { margin: 0; font-size: 1rem; }
+    article .meta { font-size: .85rem; color: var(--muted); margin-bottom: 8px; }
+    .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+    .row span { flex: 1; font-size: .9rem; }
+    button { font: inherit; cursor: pointer; border-radius: 22px; min-height: 44px; padding: 6px 14px; border: 1px solid var(--brand); background: var(--surface); color: var(--text); }
+    button.play { min-width: 92px; }
+    button[aria-pressed="true"] { background: var(--brand); color: var(--brand-text); }
+    code { display: block; font-size: .8rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-top: 8px; overflow-wrap: anywhere; }
+    .err { color: var(--err); font-size: .85rem; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Trishar voices</h1>
+    <p>The same three replies in every Telugu-capable Sarvam voice. Listen and pick by ear; nothing is pre-picked. Each sample is made on its first play (about 2 seconds) and kept, so a second play is instant and costs nothing.</p>
+    <p>To use a voice: copy its line into <strong>.env</strong>, then run <strong>docker compose up -d --force-recreate</strong>.</p>
+    <p id="status" role="status"></p>
+    <dl class="replies" id="replies"></dl>
+    <h2>Bulbul v4 Flash: Telugu voices</h2>
+    <div class="grid" id="v4"></div>
+    <h2>Bulbul v3: speakers that take any language</h2>
+    <p>"Heard back" is how much of a Telugu test line Sarvam's speech-to-text got right from each voice. All scored about the same, so it does not rank them.</p>
+    <div class="grid" id="v3"></div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const player = new Audio();
+    let playing = null;
+
+    function stop() {
+      player.pause();
+      if (playing) playing.setAttribute("aria-pressed", "false"), (playing.textContent = "▶ Play");
+      playing = null;
+    }
+
+    function play(btn, url, errLine) {
+      if (playing === btn) return stop();
+      stop();
+      playing = btn;
+      btn.setAttribute("aria-pressed", "true");
+      btn.textContent = "Loading…";
+      errLine.textContent = "";
+      player.src = url;
+      player.onplaying = () => playing === btn && (btn.textContent = "■ Stop");
+      player.onended = stop;
+      player.onerror = () => {
+        stop();
+        errLine.textContent = "Couldn't play this sample. Check the key and spend limit, then tap again.";
+      };
+      player.play().catch(() => {});
+    }
+
+    (async () => {
+      let m, status = {};
+      try {
+        m = await (await fetch("/voices/manifest.json")).json();
+        status = await (await fetch("/api/status")).json();
+      } catch {
+        $("status").textContent = "The voice list is missing. Run scripts/voices.ts (see README).";
+        return;
+      }
+      if (status.voiceMissing) $("status").textContent = "SARVAM_API_KEY is missing, so samples can't be made.";
+      else $("status").textContent = `In use now: ${status.voiceName}`;
+      $("replies").replaceChildren(...m.replies.flatMap((r) => [
+        Object.assign(document.createElement("dt"), { textContent: r.label }),
+        Object.assign(document.createElement("dd"), { textContent: r.text, lang: r.lang }),
+      ]));
+      for (const v of m.voices) {
+        const card = document.createElement("article");
+        if (v.value === status.voiceName) card.className = "now";
+        const h = Object.assign(document.createElement("h3"), { textContent: v.speaker });
+        const meta = Object.assign(document.createElement("div"), {
+          className: "meta",
+          textContent: `${v.model} · heard back ${Math.round(v.roundTrip * 100)}%${v.value === status.voiceName ? " · in use now" : ""}`,
+        });
+        const err = Object.assign(document.createElement("div"), { className: "err", role: "alert" });
+        card.append(h, meta);
+        for (const r of m.replies) {
+          const row = Object.assign(document.createElement("div"), { className: "row" });
+          const label = Object.assign(document.createElement("span"), { textContent: r.label });
+          const btn = Object.assign(document.createElement("button"), { type: "button", className: "play", textContent: "▶ Play" });
+          btn.setAttribute("aria-pressed", "false");
+          btn.setAttribute("aria-label", `Play ${r.label} in ${v.speaker}`);
+          const url = `/api/voice-sample?voice=${encodeURIComponent(v.value)}&reply=${r.id}`;
+          btn.onclick = () => play(btn, url, err);
+          row.append(label, btn);
+          card.append(row);
+        }
+        const code = Object.assign(document.createElement("code"), { textContent: `TTS_VOICE=${v.value}` });
+        const copy = Object.assign(document.createElement("button"), { type: "button", textContent: "Copy line" });
+        copy.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(code.textContent);
+            copy.textContent = "Copied";
+          } catch {
+            copy.textContent = "Select the line above";
+          }
+          setTimeout(() => (copy.textContent = "Copy line"), 2000);
+        };
+        card.append(err, code, copy);
+        $(v.model === "bulbul:v4-flash" ? "v4" : "v3").append(card);
+      }
+    })();
+  </script>
+</body>
+</html>

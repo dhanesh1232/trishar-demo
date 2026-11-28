@@ -1,0 +1,7 @@
+[
+  { "id": "un1", "kind": "Unseen", "text": "Who do I still need to call back?", "expect": { "intent": "list_pending", "lang": "en" } },
+  { "id": "un2", "kind": "Unseen", "text": "Ping them tomorrow at 10 am", "expect": { "intent": "set_reminder", "day": 1, "time": "10:00", "lang": "en" } },
+  { "id": "un3", "kind": "Unseen", "text": "Inka evariki call cheyyali?", "expect": { "intent": "list_pending", "lang": "te" } },
+  { "id": "un4", "kind": "Unseen", "text": "Actually leave it, I'll do it myself", "awaiting": true, "expect": { "intent": "cancel", "lang": "en" } },
+  { "id": "un5", "kind": "Unseen", "text": "Repu poddunne padi ki valla gurinchi gurthu chey", "expect": { "intent": "set_reminder", "day": 1, "time": "10:00", "lang": "te" } }
+]

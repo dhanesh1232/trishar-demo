@@ -1,44 +1,151 @@
-// Sarvam speech: Saaras for speech-to-text, Bulbul for text-to-speech. Same models and
-// fields as ECOD core-agent. The key comes only from the environment.
+// Sarvam speech: Saaras for speech-to-text, Bulbul for text-to-speech. The key comes only
+// from the environment. Every call has a timeout, and errors carry a short code, never
+// Sarvam's text, so nothing the owner said can reach the logs.
+import { randomUUID } from "node:crypto";
 import type { Lang } from "./flow.ts";
 
-const BASE = "https://api.sarvam.ai";
+const BASE = process.env.SARVAM_BASE_URL ?? "https://api.sarvam.ai"; // tests point this at a fake
 const key = process.env.SARVAM_API_KEY;
 export const voiceOn = Boolean(key);
 
-async function call(path: string, body: FormData | string): Promise<Response> {
+// Chosen by scripts/hearing.ts (eval/hearing.md, 28 Nov 2026): auto-detect with plain
+// transcription got 60 of 60 clean and noisy clips; both codemix settings misheard a noisy
+// "No, don't save it" as "... save it". English words come back in Telugu script (రిమైండర్).
+export const STT = { model: "saaras:v4", mode: "transcribe", language_code: "unknown" };
+const STT_TIMEOUT_MS = 8000;
+
+// Settings from Sarvam's TTS best-practice guide (Nov 2026): pace 1.0 for conversation, the
+// highest rate streaming allows, MP3 so the browser plays it while it arrives. Numbers come
+// already written as words, so preprocessing stays off.
+export const TTS = { pace: 1.0, speech_sample_rate: 24000, output_audio_codec: "mp3" };
+const TTS_FIRST_BYTE_MS = 5000;
+const TTS_TOTAL_MS = 30_000;
+
+export type Voice = { model: string; speaker: string };
+export const DEFAULT_VOICE = "bulbul:v4-flash/kavitha_te_conversation";
+export function parseVoice(value: string): Voice | null {
+  const m = /^(bulbul:[a-z0-9.-]+)\/([a-z0-9_]+)$/.exec(value.trim());
+  return m ? { model: m[1], speaker: m[2] } : null;
+}
+// TTS_VOICE is set after picking one by ear on /voices.
+export const voice: Voice = parseVoice(process.env.TTS_VOICE || DEFAULT_VOICE) ?? parseVoice(DEFAULT_VOICE)!;
+export const voiceValid = !process.env.TTS_VOICE || parseVoice(process.env.TTS_VOICE) !== null;
+
+export class SpeechError extends Error {}
+
+async function post(path: string, body: FormData | string, firstByteMs: number, totalMs: number) {
   const headers: Record<string, string> = { "api-subscription-key": key ?? "" };
   if (typeof body === "string") headers["content-type"] = "application/json";
-  const res = await fetch(BASE + path, { method: "POST", headers, body, signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) {
-    const detail = await res.json().then((j) => j?.error?.message ?? "", () => "");
-    throw new Error(`Sarvam ${path} HTTP ${res.status}${detail ? `: ${String(detail).slice(0, 120)}` : ""}`);
+  const ctl = new AbortController();
+  const first = setTimeout(() => ctl.abort(), firstByteMs);
+  const total = setTimeout(() => ctl.abort(), totalMs);
+  const stop = () => (clearTimeout(first), clearTimeout(total));
+  try {
+    const res = await fetch(BASE + path, { method: "POST", headers, body, signal: ctl.signal });
+    clearTimeout(first);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new SpeechError(`HTTP ${res.status}`);
+    }
+    return { res, stop };
+  } catch (err) {
+    stop();
+    if (err instanceof SpeechError) throw err;
+    throw new SpeechError(ctl.signal.aborted ? "timed out" : "unreachable");
   }
-  return res;
 }
 
-export async function transcribe(audio: Blob): Promise<string> {
+export async function transcribe(audio: Blob, stt: Partial<typeof STT> = {}): Promise<{ text: string; language: string | null }> {
   const form = new FormData();
   form.append("file", audio, "turn");
-  form.append("model", "saaras:v4");
-  // codemix: English words stay in Latin letters, Telugu words in Telugu script.
-  form.append("mode", "codemix");
-  form.append("language_code", "te-IN");
-  const data = await (await call("/speech-to-text", form)).json();
-  return String(data.transcript ?? "").trim();
+  for (const [k, v] of Object.entries({ ...STT, ...stt })) form.append(k, v);
+  const { res, stop } = await post("/speech-to-text", form, STT_TIMEOUT_MS, STT_TIMEOUT_MS);
+  try {
+    const data = await res.json();
+    return { text: String(data.transcript ?? "").trim(), language: data.language_code ?? null };
+  } catch {
+    throw new SpeechError("bad reply");
+  } finally {
+    stop();
+  }
 }
 
-// Returns a base64 WAV. The streaming endpoint is the one core-agent runs on Bulbul v4.
-export async function speak(text: string, lang: Lang): Promise<string> {
-  const res = await call(
-    "/text-to-speech/stream",
-    JSON.stringify({
-      text,
-      language_code: lang === "te" ? "te-IN" : "en-IN",
-      model: "bulbul:v4-flash",
-      speaker: "kavitha_te_conversation",
-      output_audio_codec: "wav",
-    }),
-  );
-  return Buffer.from(await res.arrayBuffer()).toString("base64");
+/** Opens a TTS stream: MP3 bytes as Sarvam makes them. */
+export async function synthesize(text: string, lang: Lang, v: Voice = voice, extra: Record<string, unknown> = {}) {
+  const body = JSON.stringify({ text, language_code: lang === "te" ? "te-IN" : "en-IN", model: v.model, speaker: v.speaker, ...TTS, ...extra });
+  return post("/text-to-speech/stream", body, TTS_FIRST_BYTE_MS, TTS_TOTAL_MS);
+}
+
+// A reply's audio, kept while it plays: the browser may ask for it again (Safari asks for byte
+// ranges, a replay button asks for all of it) and Sarvam is paid once.
+// shortcut: clips live in memory for 5 minutes on one process, fine for a demo server.
+export type Clip = { text: string; lang: Lang; chunks: Buffer[]; done: boolean; error: string | null; wake: (() => void)[]; at: number };
+const clips = new Map<string, Clip>();
+const CLIP_TTL_MS = 5 * 60_000;
+
+async function fill(clip: Clip): Promise<void> {
+  const notify = () => clip.wake.splice(0).forEach((w) => w());
+  try {
+    const { res, stop } = await synthesize(clip.text, clip.lang);
+    try {
+      const reader = res.body!.getReader();
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        clip.chunks.push(Buffer.from(r.value));
+        notify();
+      }
+    } finally {
+      stop();
+    }
+  } catch (err) {
+    clip.error = err instanceof SpeechError ? err.message : "stream broke";
+    console.error(`tts: ${clip.error}`);
+  }
+  clip.done = true;
+  notify();
+}
+
+/** Starts making the audio now, so it is ready by the time the browser asks. */
+export function startSpeech(text: string, lang: Lang): string {
+  const now = Date.now();
+  for (const [id, c] of clips) if (now - c.at > CLIP_TTL_MS) clips.delete(id);
+  const id = randomUUID().replaceAll("-", "");
+  const clip: Clip = { text, lang, chunks: [], done: false, error: null, wake: [], at: now };
+  clips.set(id, clip);
+  void fill(clip);
+  return id;
+}
+
+export const getClip = (id: string) => clips.get(id);
+
+/** Tries a failed clip again; returns false when it had not failed. */
+export function retryClip(clip: Clip): boolean {
+  if (!clip.done || !clip.error) return false;
+  Object.assign(clip, { chunks: [], done: false, error: null, at: Date.now() });
+  void fill(clip);
+  return true;
+}
+
+const changed = (clip: Clip) => new Promise<void>((r) => clip.wake.push(r));
+
+/** Resolves once there is audio to send or the clip has ended. */
+export async function firstAudio(clip: Clip): Promise<void> {
+  while (!clip.chunks.length && !clip.done) await changed(clip);
+}
+
+export async function wholeClip(clip: Clip): Promise<Buffer> {
+  while (!clip.done) await changed(clip);
+  if (clip.error && !clip.chunks.length) throw new SpeechError(clip.error);
+  return Buffer.concat(clip.chunks);
+}
+
+export function clipStream(clip: Clip): ReadableStream<Uint8Array> {
+  let i = 0;
+  return new ReadableStream({
+    async pull(ctl) {
+      while (i >= clip.chunks.length && !clip.done) await changed(clip);
+      if (i < clip.chunks.length) ctl.enqueue(clip.chunks[i++]);
+      else if (clip.error) ctl.error(new SpeechError(clip.error));
+      else ctl.close();
+    },
+  });
 }
