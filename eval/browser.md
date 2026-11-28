@@ -1,15 +1,15 @@
 # Browser checks
 
-Run 2026-11-28T07:32:05.896Z in headless Chromium at 375 px against the fake Sarvam and Claude, with fake microphone input. 12/12 pass.
+Run 2026-11-28T08:00:22.712Z in headless Chromium at 375 px against the fake Sarvam and Claude, with fake microphone input. 12/12 pass.
 
 | Case | Result | What happened |
 |---|---|---|
 | Mic denied: clear message, typing still works | pass | "Microphone access was blocked. Allow it in the browser settings, or type instead."; typed turn answered |
 | Silence: nothing is sent, owner is told | pass | "I didn't hear anything. Tap the mic and speak, or type."; no speech-to-text call |
 | Background noise only: not taken as speech | pass | "I didn't hear anything. Tap the mic and speak, or type."; no speech-to-text call |
-| Speech: stops by itself, shows Heard as, answers | pass | stopped and answered in 4.9 s; states Listening > Thinking > Speaking |
-| Speech with shop noise: stops by itself, answers | pass | stopped and answered in 9.1 s; states Listening > Thinking > Speaking |
-| Two minutes of talk: stops at 15 s, still answers | pass | stopped at 15.6 s with a note, then answered |
+| Speech: stops by itself, shows Heard as, answers | pass | stopped and answered in 4.0 s; states Listening > Thinking > Speaking |
+| Speech with shop noise: stops by itself, answers | pass | stopped and answered in 3.9 s; states Listening > Thinking > Speaking |
+| Two minutes of talk: stops at 15 s, still answers | pass | stopped at 15.2 s with a note, then answered |
 | Speech-to-text fails: message + Retry, then Retry works | pass | "The speech service didn't answer. Tap Retry, or type instead.Retry" then Retry answered |
 | Claude hangs: quick rules answer within the timeout, with a notice | pass | answered in 4.7 s; "Claude timed out, so quick rules answered." |
 | Voice reply fails: text stays, Try voice again works | pass | text shown, voice note with button; second try played |
