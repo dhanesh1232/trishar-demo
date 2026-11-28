@@ -83,6 +83,9 @@ const NEUTRAL = /^(ok|okay|yes|yeah|yep|no|nope|sure|save|cancel|done|haan|ha|hm
 
 export const neutral = (text: string) => NEUTRAL.test(norm(text));
 
+/** True when this phrase will go to Claude (so the page can play a short filler meanwhile). */
+export const needsClaude = (text: string, now: Date) => claudeOn && !fast(text, now);
+
 /** The rules' answer when they are sure; null sends the message to Claude. */
 export function fast(text: string, now: Date): Intent | null {
   const s = norm(text);

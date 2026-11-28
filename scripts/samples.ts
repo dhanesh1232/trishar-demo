@@ -2,7 +2,9 @@
 //   before:       the first build's screen text sent to TTS (digits, long lines), its settings
 //   after:        the new speech line (words, short, Telugu script names), new settings
 //   after-digits: the new wording with digits and Sarvam's own number reading
-//                 (enable_preprocessing), which Sarvam's guide recommends over words
+//                 (enable_preprocessing), which Sarvam's guide recommends over words.
+//                 Picked by the founder on 28 Nov 2026; the app now speaks this way, so
+//                 "after" made today matches it.
 //   docker compose run --rm -v ./scripts:/app/scripts -v ./samples:/app/samples trishar node scripts/samples.ts
 // About ₹4 a run.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -49,7 +51,7 @@ const samples: { id: string; lang: Lang; before: string; after: string; digits: 
 ];
 
 // The first build's request: same voice, WAV at the default rate, nothing else set.
-const OLD = { output_audio_codec: "wav", speech_sample_rate: undefined, pace: undefined };
+const OLD = { output_audio_codec: "wav", speech_sample_rate: undefined, pace: undefined, enable_preprocessing: undefined };
 for (const dir of ["before", "after", "after-digits"]) mkdirSync(`samples/${dir}`, { recursive: true });
 async function render(path: string, text: string, lang: Lang, extra: Record<string, unknown>) {
   const { res, stop } = await synthesize(text, lang, voice, extra);

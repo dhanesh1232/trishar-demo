@@ -17,6 +17,8 @@ function speak(url: string, session: string, words: string, type = "audio/webm")
   form.append("audio", new Blob([`say:${words}`], { type }), "turn");
   return fetch(`${url}/api/turn`, { method: "POST", headers: { "x-session": session }, body: form });
 }
+// The reply of a turn, whether plain JSON or streamed (the last NDJSON line).
+const final = async (res: Response) => JSON.parse((await res.text()).trim().split("\n").at(-1)!);
 const timed = async <T>(p: Promise<T>) => {
   const t0 = performance.now();
   const value = await p;
@@ -26,6 +28,8 @@ const timed = async <T>(p: Promise<T>) => {
 before(async () => {
   fake = await startFake();
   app = await startApp(fake.url);
+  // The server makes its 6 filler sounds at start; let that finish before counting TTS calls.
+  for (let i = 0; i < 30 && fake.calls.tts < 6; i++) await new Promise((r) => setTimeout(r, 100));
 });
 after(async () => {
   await app?.stop();
@@ -35,6 +39,7 @@ const reset = () => Object.assign(fake.mode, { stt: "ok", tts: "ok", claude: "ok
 
 test("voice turn: heard text, reply, and audio that streams and answers byte ranges", async () => {
   reset();
+  const ttsBefore = fake.calls.tts;
   const r = await (await speak(app.url, sid(), "Which customers have pending follow-ups?")).json();
   assert.equal(r.success, true);
   assert.equal(r.voiced, true);
@@ -48,7 +53,7 @@ test("voice turn: heard text, reply, and audio that streams and answers byte ran
   const probe = await fetch(`${app.url}/api/speech/${r.speechId}`, { headers: { range: "bytes=0-1" } });
   assert.equal(probe.status, 206);
   assert.equal(probe.headers.get("content-range"), `bytes 0-1/${4 * 4096}`);
-  assert.equal(fake.calls.tts, 1, "replays reuse the clip; Sarvam is paid once");
+  assert.equal(fake.calls.tts, ttsBefore + 1, "replays reuse the clip; Sarvam is paid once");
 });
 
 test("keys never reach the browser: page, scripts and every API response", async () => {
@@ -84,21 +89,51 @@ test("speech-to-text failing, hanging or hearing nothing: clear message, no hang
 
 test("Claude failing or slow: the quick rules answer, with a notice", async () => {
   fake.mode.claude = "500";
-  let r = await (await say(app.url, sid(), "set a reminder for them")).json();
+  let r = await final(await say(app.url, sid(), "set a reminder for them"));
   assert.equal(r.success, true);
   assert.equal(r.via, "rules");
   assert.match(r.notice, /Claude HTTP 500/);
 
   fake.mode.claude = "hang";
-  const hung = await timed(say(app.url, sid(), "set a reminder for them"));
-  r = await hung.value.json();
+  const t0 = performance.now();
+  r = await final(await say(app.url, sid(), "set a reminder for them"));
+  const ms = performance.now() - t0;
   assert.equal(r.success, true);
   assert.match(r.notice, /timed out/);
-  assert.ok(hung.ms < 7000, `took ${hung.ms} ms`);
+  assert.ok(ms < 7000, `took ${ms} ms`);
   reset();
 
-  r = await (await say(app.url, sid(), "set a reminder for them")).json();
+  r = await final(await say(app.url, sid(), "set a reminder for them"));
   assert.equal(r.via, "claude", "an unclear phrase goes to Claude when it is up");
+});
+
+test("a phrase for Claude gets a first line at once with a filler sound; a keyword phrase never does", async () => {
+  reset();
+  fake.mode.claude = "hang"; // Claude answers only after the 4.5 s timeout
+  const t0 = performance.now();
+  const res = await say(app.url, sid(), "set a reminder for them");
+  assert.match(res.headers.get("content-type") ?? "", /ndjson/);
+  const reader = res.body!.getReader();
+  const first = JSON.parse(new TextDecoder().decode((await reader.read()).value).split("\n")[0]);
+  const firstMs = performance.now() - t0;
+  assert.equal(first.thinking, true);
+  assert.match(first.filler, /^\/api\/filler\/en\/[0-2]$/);
+  assert.ok(firstMs < 500, `first line after ${firstMs} ms`);
+  for (let r = await reader.read(); !r.done; r = await reader.read()); // the reply line, after the timeout
+  await new Promise((r) => setTimeout(r, 300)); // the reply's own audio reaches the fake TTS first
+
+  const ttsBefore = fake.calls.tts;
+  const sound = await fetch(app.url + first.filler);
+  assert.equal(sound.status, 200);
+  assert.equal(sound.headers.get("content-type"), "audio/mpeg");
+  assert.equal(fake.calls.tts, ttsBefore, "fillers are made at start and served from disk");
+  assert.equal((await fetch(`${app.url}/api/filler/te/9`)).status, 404);
+  assert.equal((await fetch(`${app.url}/api/filler/__proto__/0`)).status, 404);
+
+  const keyword = await say(app.url, sid(), "which customers have pending follow-ups");
+  assert.match(keyword.headers.get("content-type") ?? "", /application\/json/);
+  assert.equal((await keyword.json()).via, "rules");
+  reset();
 });
 
 test("text-to-speech failing or hanging: the text still arrives, audio fails fast, retry works", async () => {
@@ -136,6 +171,26 @@ test("yes with nothing pending, yes twice, cancel: saved exactly once", async ()
   assert.equal(again.saved, false);
   const { reminders } = await (await fetch(`${app.url}/api/reminders`)).json();
   assert.equal(reminders.length, 5);
+});
+
+test("side panel and cards: pending shows only a phone's last 4 digits; the read-back carries its plan", async () => {
+  reset();
+  const all = JSON.parse(readFileSync("data/customers.json", "utf8")) as { phone: string }[];
+  const body = await (await fetch(`${app.url}/api/pending`)).text();
+  const { pending } = JSON.parse(body);
+  assert.equal(pending.length, 5);
+  assert.deepEqual(pending.map((p: { due: string }) => p.due), [...pending.map((p: { due: string }) => p.due)].sort(), "soonest due first");
+  assert.ok(pending.every((p: { phoneLast4: string }) => /^\d{4}$/.test(p.phoneLast4)));
+  for (const { phone } of all) assert.ok(!body.includes(phone.slice(-10, -4)), "no more of a phone than its last 4 digits");
+
+  const s = sid();
+  const read = await (await say(app.url, s, "Set reminder for them tomorrow at 10 am")).json();
+  assert.equal(read.plan.customers.length, 5);
+  assert.deepEqual(Object.keys(read.plan.customers[0]).sort(), ["id", "name", "name_te"]);
+  assert.ok(!Number.isNaN(Date.parse(read.plan.at)));
+  const done = await (await say(app.url, s, "yes")).json();
+  assert.equal(done.plan, null);
+  assert.equal(done.savedCount, 5);
 });
 
 test("double tap: a second turn for the same session while one is running is refused", async () => {
@@ -182,6 +237,29 @@ test("logs hold no customer names, no transcripts and no keys", () => {
   assert.match(logs, /stt: timed out/, "errors are logged as codes");
 });
 
+test("not ready until warm-up is done: health 503 and turns refused, then both open", async () => {
+  fake.mode.tts = "hang"; // warm-up waits out the 5 s TTS timeout
+  const calls = fake.calls.tts;
+  const slow = await startApp(fake.url, {}, false);
+  while (fake.calls.tts < calls + 7) await new Promise((r) => setTimeout(r, 20)); // all 7 warm-up calls are hanging
+  reset(); // later calls answer; the hung ones still time out
+  try {
+    const health = await fetch(`${slow.url}/api/health`);
+    assert.equal(health.status, 503);
+    assert.equal((await (await fetch(`${slow.url}/api/status`)).json()).ready, false);
+    const early = await say(slow.url, sid(), "yes");
+    assert.equal(early.status, 503);
+    assert.equal((await early.json()).code, "NOT_READY");
+    let ms = 0;
+    while (!(await fetch(`${slow.url}/api/health`)).ok && ms < 10_000) (await new Promise((r) => setTimeout(r, 200)), (ms += 200));
+    assert.ok(ms < 10_000, "never became ready");
+    assert.equal((await say(slow.url, sid(), "yes")).status, 200);
+    assert.match(slow.logs(), /warm-up: 7 of 7 voice calls failed/);
+  } finally {
+    await slow.stop();
+  }
+});
+
 test("rate limit per visitor: the next turn past the limit gets 429", async () => {
   const limited = await startApp(fake.url, { TURNS_PER_MINUTE: "3" });
   try {
@@ -195,7 +273,8 @@ test("rate limit per visitor: the next turn past the limit gets 429", async () =
 
 test("daily spend cap: past it the app keeps working in text-only demo mode", async () => {
   reset();
-  const capped = await startApp(fake.url, { DAILY_SPEND_CAP_INR: "0.05" });
+  // Above the six filler sounds made at start (about ₹0.13), below that plus one voice turn.
+  const capped = await startApp(fake.url, { DAILY_SPEND_CAP_INR: "0.2" });
   try {
     const first = await (await speak(capped.url, sid(), "Which customers have pending follow-ups?")).json();
     assert.equal(first.success, true);

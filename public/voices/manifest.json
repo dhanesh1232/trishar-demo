@@ -1,9 +1,10 @@
 {
-  "generated": "2026-11-28T07:10:55.888Z",
+  "generated": "2026-11-28T13:48:29.628Z",
   "settings": {
     "pace": 1,
     "speech_sample_rate": 24000,
-    "output_audio_codec": "mp3"
+    "output_audio_codec": "mp3",
+    "enable_preprocessing": true
   },
   "testLine": "నమస్తే అండి, మీ సరుకులు రేపు సాయంత్రం సిద్ధంగా ఉంటాయి. దయచేసి షాప్ కి రండి.",
   "replies": [
@@ -11,19 +12,19 @@
       "id": "list-te",
       "label": "Pending list (Tenglish)",
       "lang": "te",
-      "text": "ఐదుగురు customers కి follow-up pending ఉంది. రమేష్, లక్ష్మి, వెంకటేష్, సునీత, ప్రసాద్."
+      "text": "5 మంది customers కి follow-up pending ఉంది. రమేష్, లక్ష్మి, వెంకటేష్, సునీత, ప్రసాద్."
     },
     {
       "id": "readback-te",
       "label": "Read-back (Tenglish)",
       "lang": "te",
-      "text": "సరే. రమేష్, లక్ష్మి, వెంకటేష్, సునీత, ప్రసాద్ కి, రేపు ఉదయం పది గంటలకు reminder పెడతాను. పెట్టనా?"
+      "text": "సరే. రమేష్, లక్ష్మి, వెంకటేష్, సునీత, ప్రసాద్ కి, రేపు ఉదయం 10 గంటలకు reminder పెడతాను. పెట్టనా?"
     },
     {
       "id": "readback-en",
       "label": "Read-back (English)",
       "lang": "en",
-      "text": "Okay. A reminder for Ramesh, Lakshmi, Venkatesh, Sunitha and Prasad, tomorrow at ten in the morning. Shall I save it?"
+      "text": "Okay. A reminder for Ramesh, Lakshmi, Venkatesh, Sunitha and Prasad, tomorrow at 10 AM. Shall I save it?"
     }
   ],
   "voices": [

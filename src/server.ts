@@ -5,8 +5,8 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { claudeOn, neutral, understand } from "./brain.ts";
-import { respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
+import { claudeOn, needsClaude, neutral, rules, understand } from "./brain.ts";
+import { istDate, respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
 import { cost, Limits } from "./limits.ts";
 import {
   clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
@@ -68,18 +68,36 @@ function visitor(c: Context): string {
   return forwarded && PRIVATE.test(ip) ? forwarded : ip;
 }
 
-type Status = 400 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502;
+type Status = 400 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
 const fail = (c: Context, status: Status, error: string, code: string) => c.json({ success: false, error, code }, status);
 
 const app = new Hono();
 
 // Which services are on, as booleans only, so the page can say what is missing.
+let ready = false; // set by warmUp() once the first turn will be as quick as the rest
+
+// For Docker's healthcheck: 200 once ready, 503 while warming up.
+app.get("/api/health", (c) => c.json({ ready }, ready ? 200 : 503));
+
 app.get("/api/status", (c) => {
   const capped = limits.capped();
   return c.json({
     success: true, voice: voiceOn && !capped, claude: claudeOn && !capped, capped, voiceMissing: !voiceOn, claudeMissing: !claudeOn,
+    ready,
     voiceName: `${voice.model}/${voice.speaker}`,
+    // Filler sounds to fetch ahead, so one plays without a network trip while Claude thinks.
+    fillers: voiceOn && claudeOn && !capped ? (["te", "en"] as const).flatMap((l) => FILLERS[l].map((_, i) => `/api/filler/${l}/${i}`)) : [],
   });
+});
+
+// Pending follow-ups for the side panel, soonest due first. A phone leaves only as its last 4 digits.
+app.get("/api/pending", (c) => {
+  const now = new Date();
+  const pending = customers
+    .filter((x) => x.followUp)
+    .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te, phoneLast4: x.phone.slice(-4), due: istDate(now, x.dueInDays ?? 0) }))
+    .sort((a, b) => a.due.localeCompare(b.due));
+  return c.json({ success: true, pending });
 });
 
 // Saved reminders, oldest first.
@@ -93,13 +111,15 @@ app.get("/api/reminders", (c) => {
 });
 
 // One turn: typed text (JSON) or a voice clip (multipart "audio") in; the reply text and the
-// id of its audio out. The audio is made while the browser asks for it.
+// id of its audio out. The audio is made while the browser asks for it. When the phrase needs
+// Claude, the answer is NDJSON: a first line at once ({thinking, heard, filler}), then the reply.
 app.post(
   "/api/turn",
   bodyLimit({ maxSize: MAX_AUDIO + 64 * 1024, onError: (c) => fail(c, 413, "That recording is too long. Keep it under 15 seconds.", "TOO_LARGE") }),
   async (c) => {
     const sid = c.req.header("x-session") ?? "";
     if (!/^[0-9a-f]{32}$/.test(sid)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+    if (!ready) return fail(c, 503, "Trishar is getting ready. Try again in a few seconds.", "NOT_READY");
     if (busy.has(sid)) return fail(c, 409, "Still working on your last message.", "BUSY");
     const refused = limits.take(visitor(c));
     if (refused) {
@@ -107,15 +127,18 @@ app.post(
       return fail(c, 429, `Too many messages. ${wait}`, "RATE_LIMITED");
     }
     busy.add(sid);
+    let pending: Promise<unknown> = Promise.resolve();
+    const release = () => busy.delete(sid);
     try {
-      return await turn(c, sid);
+      return await turn(c, sid, (p) => (pending = p));
     } finally {
-      busy.delete(sid);
+      // A streamed turn is still working after its response starts; the lock waits for it.
+      pending.then(release, release);
     }
   },
 );
 
-async function turn(c: Context, sid: string) {
+async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => void) {
   const capped = limits.capped();
   const notices: string[] = [];
   if (capped) notices.push("Today's spend limit is reached, so Trishar is in text-only demo mode until midnight.");
@@ -149,44 +172,98 @@ async function turn(c: Context, sid: string) {
 
   const now = new Date();
   const s = sessions.get(sid) ?? {};
-  const u = await understand(text, now, Boolean(s.proposal), !capped);
-  if (u.tokens) limits.spend(cost.claude(u.tokens.input, u.tokens.output));
-  if (u.notice) notices.push(u.notice);
-  // "ok" or "yes" carries no language: keep the one the owner was already using.
-  if (s.lang && neutral(text)) u.intent.lang = s.lang;
-  s.lang = u.intent.lang;
+  const answer = async (): Promise<{ status: 200 | 500; body: object }> => {
+    const u = await understand(text, now, Boolean(s.proposal), !capped);
+    if (u.tokens) limits.spend(cost.claude(u.tokens.input, u.tokens.output));
+    if (u.notice) notices.push(u.notice);
+    // "ok" or "yes" carries no language: keep the one the owner was already using.
+    if (s.lang && neutral(text)) u.intent.lang = s.lang;
+    s.lang = u.intent.lang;
 
-  let saved = false;
-  let reply;
-  try {
-    reply = respond(u.intent, s, now, customers, (r) => {
-      saveReminders(r);
-      saved = true;
-    });
-  } catch {
-    console.error("save: failed");
-    return fail(c, 500, "I couldn't save the reminders, so nothing was saved. Please say yes again.", "SAVE_FAILED");
-  }
-  remember(sid, s);
+    let saved = 0;
+    let reply;
+    try {
+      reply = respond(u.intent, s, now, customers, (r) => {
+        saveReminders(r);
+        saved = r.length;
+      });
+    } catch {
+      console.error("save: failed");
+      return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
+    }
+    remember(sid, s);
 
-  let speechId: string | null = null;
-  if (voiceOn && !capped) {
-    speechId = startSpeech(reply.speech, u.intent.lang);
-    limits.spend(cost.tts(reply.speech.length, voice.model));
+    let speechId: string | null = null;
+    if (voiceOn && !capped) {
+      speechId = startSpeech(reply.speech, u.intent.lang);
+      limits.spend(cost.tts(reply.speech.length, voice.model));
+    }
+    const body = {
+      success: true,
+      heard: text,
+      voiced,
+      display: reply.display,
+      speechId,
+      lang: u.intent.lang,
+      awaitingConfirm: Boolean(s.proposal),
+      // The read-back as data, for the plan card: who and when, no phone numbers.
+      plan: s.proposal ? { at: s.proposal.at, customers: s.proposal.customers.map(({ id, name, name_te }) => ({ id, name, name_te })) } : null,
+      saved: saved > 0,
+      savedCount: saved,
+      via: u.via,
+      notice: notices.join(" ") || null,
+    };
+    return { status: 200, body };
+  };
+
+  if (capped || !needsClaude(text, now)) {
+    const { status, body } = await answer();
+    return c.json(body, status);
   }
-  return c.json({
-    success: true,
-    heard: text,
-    voiced,
-    display: reply.display,
-    speechId,
-    lang: u.intent.lang,
-    awaitingConfirm: Boolean(s.proposal),
-    saved,
-    via: u.via,
-    notice: notices.join(" ") || null,
-  });
+  // Claude takes a second or two: the first line goes out now, so the page shows what it heard
+  // and plays a short "హా…" meanwhile. Keyword-rule phrases never get one.
+  const filler = voiceOn ? fillerFor(s, rules(text, now).lang) : null;
+  const work = answer();
+  hold(work);
+  const line = (o: object) => new TextEncoder().encode(`${JSON.stringify(o)}\n`);
+  return c.body(
+    new ReadableStream({
+      async start(ctl) {
+        ctl.enqueue(line({ thinking: true, heard: text, voiced, filler }));
+        ctl.enqueue(line((await work).body));
+        ctl.close();
+      },
+    }),
+    200,
+    { "content-type": "application/x-ndjson", "cache-control": "no-store" },
+  );
 }
+
+// Short sounds played while Claude thinks, in the voice in use: made once, kept on disk.
+const FILLERS: Record<Lang, string[]> = { te: ["హా…", "ఒక్క నిమిషం…", "హా, చూస్తాను…"], en: ["Hmm…", "One moment…", "Let me check…"] };
+const fillerFile = (lang: Lang, i: number) => `${STORE_DIR}/fillers/${voice.model.replace(/\W+/g, "-")}--${voice.speaker}/${lang}-${i}.mp3`;
+
+function fillerFor(s: Session, lang: Lang): string {
+  const n = FILLERS[lang].length;
+  let i = Math.floor(Math.random() * n);
+  if (i === s.last?.filler) i = (i + 1) % n; // never the same sound twice in a row
+  s.last = { ...s.last, filler: i };
+  return `/api/filler/${lang}/${i}`;
+}
+
+// One filler sound as MP3.
+app.get("/api/filler/:lang/:i", async (c) => {
+  const lang = c.req.param("lang") as Lang;
+  const i = Number(c.req.param("i"));
+  const text = Object.hasOwn(FILLERS, lang) ? FILLERS[lang][i] : undefined;
+  if (!text) return fail(c, 404, "No such sound.", "NO_FILLER");
+  if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing.", "VOICE_OFF");
+  try {
+    return audioBody(c, await cachedTts(fillerFile(lang, i), text, lang, voice));
+  } catch {
+    return fail(c, 502, "Couldn't make the sound.", "TTS_FAILED");
+  }
+});
 
 // A reply's audio as MP3. Plays while it is still being made; byte ranges (Safari) are
 // answered once the clip is complete. A failed clip is tried again on the next request.
@@ -229,6 +306,24 @@ try {
 }
 const making = new Map<string, Promise<Buffer>>();
 
+/** TTS audio kept on disk: read it, or make it once even when asked for twice at the same time. */
+function cachedTts(file: string, text: string, lang: Lang, v: Voice): Promise<Buffer> {
+  try {
+    return Promise.resolve(readFileSync(file));
+  } catch {
+    // not made yet
+  }
+  let job = making.get(file);
+  if (!job) {
+    if (limits.capped()) return Promise.reject(new SpeechError("capped"));
+    job = makeSample(file, text, lang, v);
+    making.set(file, job);
+    job.then(() => making.delete(file), () => making.delete(file));
+    limits.spend(cost.tts(text.length, v.model));
+  }
+  return job;
+}
+
 async function makeSample(file: string, text: string, lang: Lang, v: Voice): Promise<Buffer> {
   const { res, stop } = await synthesize(text, lang, v);
   try {
@@ -250,26 +345,14 @@ app.get("/api/voice-sample", async (c) => {
   }
   if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing.", "VOICE_OFF");
   const file = `${STORE_DIR}/voices/${manifest.generated.replace(/\D/g, "")}/${v.model.replace(/\W+/g, "-")}--${v.speaker}--${reply.id}.mp3`;
-  let audio: Buffer;
   try {
-    audio = readFileSync(file);
-  } catch {
-    if (limits.capped()) return fail(c, 429, "Today's spend limit is reached.", "CAPPED");
-    let job = making.get(file);
-    if (!job) {
-      job = makeSample(file, reply.text, reply.lang, v);
-      making.set(file, job);
-      job.then(() => making.delete(file), () => making.delete(file));
-      limits.spend(cost.tts(reply.text.length, v.model));
-    }
-    try {
-      audio = await job;
-    } catch (err) {
-      console.error(`voice sample: ${err instanceof SpeechError ? err.message : "failed"}`);
-      return fail(c, 502, "Couldn't make this sample. Tap play again.", "TTS_FAILED");
-    }
+    return audioBody(c, await cachedTts(file, reply.text, reply.lang, v));
+  } catch (err) {
+    const why = err instanceof SpeechError ? err.message : "failed";
+    if (why === "capped") return fail(c, 429, "Today's spend limit is reached.", "CAPPED");
+    console.error(`voice sample: ${why}`);
+    return fail(c, 502, "Couldn't make this sample. Tap play again.", "TTS_FAILED");
   }
-  return audioBody(c, audio);
 });
 
 app.get("/voices", (c) => c.redirect("/voices.html"));
@@ -280,4 +363,25 @@ serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
   if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");
   console.log(`understanding: ${claudeOn ? "Claude, with quick rules for clear phrases" : "quick rules, ANTHROPIC_API_KEY missing"}`);
+  void warmUp();
 });
+
+// Ready means the first turn is as quick as the rest: the voices list is loaded, the filler
+// sounds are made, and one call to Sarvam has answered (DNS, TLS and its warm path).
+// A failed warm-up is logged and the app still opens: voice may then be slow or fail, and
+// every turn says so, which beats a page stuck on "Getting ready".
+async function warmUp() {
+  const t0 = Date.now();
+  if (voiceOn && !limits.capped()) {
+    const fillers = claudeOn ? (["te", "en"] as const).flatMap((lang) => FILLERS[lang].map((t, i) => cachedTts(fillerFile(lang, i), t, lang, voice))) : [];
+    const probe = synthesize("నమస్తే", "te").then(async ({ res, stop }) => {
+      await res.arrayBuffer();
+      stop();
+    });
+    limits.spend(cost.tts(6, voice.model));
+    const failed = (await Promise.allSettled([...fillers, probe])).filter((r) => r.status === "rejected").length;
+    if (failed) console.error(`warm-up: ${failed} of ${fillers.length + 1} voice calls failed`);
+  }
+  ready = true;
+  console.log(`ready in ${Date.now() - t0} ms${manifest ? "" : " (no /voices list)"}`);
+}

@@ -2,7 +2,7 @@
 // after the owner says yes. Replies are built here from data, never written by the
 // model, so the read-back always matches exactly what gets saved.
 import { randomUUID } from "node:crypto";
-import { cardinal, people, shownWhen, spokenDay, spokenTime } from "./words.ts";
+import { shownWhen, spokenWhen } from "./words.ts";
 
 export type Lang = "te" | "en";
 export type Intent = {
@@ -11,7 +11,7 @@ export type Intent = {
   time: string | null; // HH:MM, 24-hour
   lang: Lang;
 };
-export type Customer = { id: string; name: string; name_te: string; followUp: boolean };
+export type Customer = { id: string; name: string; name_te: string; phone: string; followUp: boolean; dueInDays?: number };
 export type Reminder = {
   id: string;
   customerId: string;
@@ -40,14 +40,14 @@ export function istInstant(date: string, time: string): Date | null {
   return Number.isNaN(at.getTime()) || istDate(at) !== date ? null : at; // rejects 30 Feb
 }
 
-// Values a template fills in. Each reply is rendered twice: once with screen values
-// (digits, dates) and once with spoken values (words), from the same wording.
+// Values a template fills in. Each reply is rendered twice from the same wording: for the
+// screen and for the voice. Only `when` differs; the voice reads the digits itself.
 type Fill = {
   names: string; // customer names, in Telugu script for Telugu
   n: number;
-  who: string; // "5 మంది" on screen, "ఐదుగురు" spoken
-  count: string; // "5" on screen, "ఐదు" spoken
-  when: string; // "రేపు (ఆది, 29 నవం.) ఉదయం 10:00 కి" on screen, "రేపు ఉదయం పది గంటలకు" spoken
+  who: string; // "5 మంది"
+  count: string; // "5"
+  when: string; // "రేపు (29 నవం, ఆది) ఉదయం 10:00 కి" on screen, "రేపు ఉదయం 10 గంటలకు" spoken
 };
 type Wording = (f: Fill) => string;
 
@@ -135,12 +135,10 @@ export function respond(
     const names = chosen.map((c) => (lang === "te" ? c.name_te : c.name));
     const list = lang === "te" ? names.join(", ") : new Intl.ListFormat("en-IN", { type: "conjunction" }).format(names);
     const n = chosen.length;
-    const shown = at ? shownWhen(at, now, lang) + (lang === "te" ? " కి" : "") : "";
-    const spoken = at ? (lang === "te" ? `${spokenDay(at, now, "te")} ${spokenTime(at, "te")}` : `${spokenDay(at, now, "en")} at ${spokenTime(at, "en")}`) : "";
+    const fill = { names: list, n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n) };
     return {
-      display: options[i]({ names: list, n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n), when: shown }),
-      // Above 99 the words tables stop; digits are then read by Sarvam itself.
-      speech: options[i]({ names: list, n, who: n <= 99 ? people(n, lang) : String(n), count: n <= 99 ? cardinal(n, lang) : String(n), when: spoken }),
+      display: options[i]({ ...fill, when: at ? shownWhen(at, now, lang) + (lang === "te" ? " కి" : "") : "" }),
+      speech: options[i]({ ...fill, when: at ? spokenWhen(at, now, lang) : "" }),
     };
   };
   const due = customers.filter((c) => c.followUp);

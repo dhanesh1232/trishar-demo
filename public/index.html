@@ -3,152 +3,310 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#f6f6f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1412" media="(prefers-color-scheme: dark)">
   <title>Trishar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #f6f7f5;
+      --bg: #f6f6f3;
       --surface: #ffffff;
-      --text: #1c1f1e;
-      --muted: #5b6360;
-      --line: #dfe3e0;
-      --brand: #0f766e;
-      --brand-text: #ffffff;
-      --me: #0f766e;
-      --me-text: #ffffff;
-      --me-muted: #cdeee9;
-      --bot: #ffffff;
-      --warn-bg: #fff4d6;
-      --warn-text: #6b4a00;
-      --err-bg: #fde8e8;
-      --err-text: #8a1c1c;
-      --rec: #c62828;
-      --focus: #f59e0b;
+      --surface-2: #eff1ed;
+      --text: #15201c;
+      --muted: #56625d;
+      --line: #e3e6e2;
+      --accent: #0a7768; /* primary actions only: mic, send, Yes save */
+      --accent-ink: #ffffff;
+      --rec: #c8372a;
+      --ok: #1d7a45;
+      --ok-soft: #e4f3ea;
+      --danger: #b42318;
+      --err-bg: #fdf0ee;
+      --err-line: #f3c9c3;
+      --warn-bg: #fdf5df;
+      --warn-ink: #6b4a00;
+      --fresh: #fff4cc;
+      --sh-1: 0 1px 2px rgb(15 23 20 / 6%), 0 1px 3px rgb(15 23 20 / 4%);
+      --sh-2: 0 1px 2px rgb(15 23 20 / 6%), 0 6px 16px rgb(15 23 20 / 8%);
+      --sh-mic: 0 2px 4px rgb(10 119 104 / 20%), 0 10px 24px rgb(10 119 104 / 26%);
+      --r: 14px;
+      --font: Inter, "Noto Sans Telugu", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --fast: 160ms cubic-bezier(.2, .7, .2, 1);
+      color-scheme: light dark;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #111413;
-        --surface: #1b1f1e;
-        --text: #eef1ef;
-        --muted: #a3aca8;
-        --line: #2e3432;
-        --brand: #2dd4bf;
-        --brand-text: #062a26;
-        --me: #115e59;
-        --me-text: #f0fdfa;
-        --me-muted: #99f6e4;
-        --bot: #1b1f1e;
-        --warn-bg: #3a2f10;
-        --warn-text: #fde68a;
-        --err-bg: #3b1515;
-        --err-text: #fecaca;
-        --rec: #ef5350;
+        --bg: #0f1412;
+        --surface: #171d1b;
+        --surface-2: #1f2724;
+        --text: #e9eeeb;
+        --muted: #a0aca7;
+        --line: #2a3330;
+        --accent: #2bb39f;
+        --accent-ink: #04201b;
+        --rec: #ef5a4c;
+        --ok: #4cc583;
+        --ok-soft: #173326;
+        --danger: #ff8a80;
+        --err-bg: #2a1614;
+        --err-line: #5a2a25;
+        --warn-bg: #2c2410;
+        --warn-ink: #f5d98b;
+        --fresh: #3a3214;
+        --sh-1: 0 1px 2px rgb(0 0 0 / 40%);
+        --sh-2: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 20px rgb(0 0 0 / 35%);
+        --sh-mic: 0 2px 4px rgb(0 0 0 / 40%), 0 10px 24px rgb(43 179 159 / 22%);
       }
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; }
-    body {
-      background: var(--bg);
-      color: var(--text);
-      font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Telugu", "Noto Sans", sans-serif;
-    }
-    .app {
-      display: flex;
-      flex-direction: column;
-      height: 100dvh;
-      max-width: 560px;
-      margin: 0 auto;
-      padding: 0 16px env(safe-area-inset-bottom);
-    }
-    header { display: flex; align-items: baseline; gap: 8px; padding: 14px 0 8px; }
-    header h1 { margin: 0; font-size: 1.4rem; color: var(--brand); }
-    header p { margin: 0; color: var(--muted); font-size: .9rem; }
-    .banner { border-radius: 10px; padding: 8px 12px; margin: 0 0 8px; font-size: .9rem; background: var(--warn-bg); color: var(--warn-text); }
-    details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
-    summary { cursor: pointer; padding: 10px 12px; min-height: 44px; font-weight: 600; }
-    details ul { margin: 0; padding: 0 12px 10px 32px; }
-    details li { padding: 2px 0; }
-    .empty { color: var(--muted); padding: 0 12px 10px; margin: 0; }
-    #log { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 8px 0; display: flex; flex-direction: column; gap: 8px; }
-    #log li { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
-    #log .me { align-self: flex-end; background: var(--me); color: var(--me-text); border-bottom-right-radius: 4px; }
-    #log .me small { display: block; color: var(--me-muted); font-size: .78rem; }
-    #log .bot { align-self: flex-start; background: var(--bot); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
-    #log .err { align-self: flex-start; background: var(--err-bg); color: var(--err-text); border-radius: 12px; }
-    #log .note { align-self: center; color: var(--muted); font-size: .85rem; padding: 2px 8px; text-align: center; }
-    #log .wait { color: var(--muted); font-style: italic; }
-    #log li button {
-      display: inline-block; margin: 8px 8px 0 0; min-height: 40px; padding: 6px 14px; border-radius: 20px; font: inherit; font-size: .9rem;
-      border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer;
-    }
-    #state { min-height: 1.5em; margin: 0; color: var(--muted); font-size: .9rem; text-align: center; }
-    #state button { font: inherit; color: var(--brand); background: none; border: 0; text-decoration: underline; cursor: pointer; min-height: 32px; }
-    .chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 8px; }
-    .chips button {
-      flex: none; min-height: 44px; padding: 8px 14px; border-radius: 22px;
-      border: 1px solid var(--brand); background: var(--surface); color: var(--text); font: inherit; font-size: .95rem; cursor: pointer;
-    }
-    .chips.confirm button { font-weight: 600; min-width: 96px; }
-    .chips.confirm button:first-child { background: var(--brand); color: var(--brand-text); }
-    .chips button:disabled { opacity: .5; cursor: progress; }
-    form { display: flex; gap: 8px; align-items: center; padding: 8px 0 12px; border-top: 1px solid var(--line); }
-    form input {
-      flex: 1; min-width: 0; min-height: 48px; padding: 10px 14px; border-radius: 24px;
-      border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit;
-    }
-    .round {
-      flex: none; width: 56px; height: 56px; border-radius: 50%; border: 0; cursor: pointer;
-      display: grid; place-items: center; background: var(--brand); color: var(--brand-text);
-    }
-    .round svg { width: 26px; height: 26px; }
-    .round:disabled { opacity: .5; cursor: progress; }
-    #mic[aria-pressed="true"] { background: var(--rec); color: #fff; }
-    @media (prefers-reduced-motion: no-preference) {
-      #mic[aria-pressed="true"] { animation: pulse 1.2s ease-in-out infinite; }
-      @keyframes pulse { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--rec) 25%, transparent); } }
-    }
-    :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    body { background: var(--bg); color: var(--text); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
     [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    svg { flex: none; }
+
+    /* Layout: one column on phones; conversation + side panel from 1024 px. */
+    .shell { display: grid; grid-template-columns: minmax(0, 1fr); height: 100dvh; }
+    .convo { display: flex; flex-direction: column; min-height: 0; height: 100dvh; }
+    #side { display: none; }
+    @media (min-width: 1024px) {
+      .shell { grid-template-columns: minmax(0, 640px) 340px; justify-content: center; gap: 32px; padding: 0 32px; }
+      #side { display: flex; flex-direction: column; gap: 16px; padding: 24px 0; height: 100dvh; overflow-y: auto; }
+      #lists, #type { display: none !important; }
+    }
+
+    .top { display: flex; align-items: center; gap: 8px; padding: 16px 16px 8px; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.125rem; letter-spacing: -.01em; }
+    .brand i { width: 24px; height: 24px; border-radius: 8px; background: var(--text); display: grid; place-items: center; }
+    .brand i::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--bg); }
+    .top small { color: var(--muted); font-size: .875rem; }
+    .banner { margin: 0 16px 8px; padding: 8px 16px; border-radius: var(--r); background: var(--warn-bg); color: var(--warn-ink); font-size: .875rem; }
+
+    /* Conversation */
+    .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 16px; }
+    #log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+    #log > li { max-width: 88%; animation: rise var(--fast) both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+    .me { align-self: flex-end; background: var(--surface-2); padding: 8px 16px; border-radius: var(--r) var(--r) 4px var(--r); overflow-wrap: anywhere; }
+    .me small { display: block; color: var(--muted); font-size: .75rem; font-weight: 500; letter-spacing: .02em; }
+    .bot { align-self: flex-start; background: var(--surface); padding: 16px; border-radius: 4px var(--r) var(--r) var(--r); box-shadow: var(--sh-1); overflow-wrap: anywhere; }
+    .bot.wait { color: var(--muted); }
+    .note { align-self: center !important; max-width: 100% !important; color: var(--muted); font-size: .8125rem; text-align: center; }
+    .err { align-self: flex-start; display: flex; gap: 8px; align-items: flex-start; background: var(--err-bg); border: 1px solid var(--err-line); padding: 16px; border-radius: var(--r); }
+    .err svg { color: var(--danger); margin-top: 2px; }
+    .small-btn {
+      display: inline-flex; align-items: center; gap: 8px; min-height: 40px; margin-top: 8px; padding: 0 16px;
+      border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--sh-1); font-size: .875rem; font-weight: 500;
+    }
+    .note .small-btn { margin: 8px auto 0; }
+
+    /* Plan card: the read-back, to confirm */
+    .plan { width: 88%; padding: 16px 16px 8px; box-shadow: var(--sh-2); border-radius: var(--r); }
+    .plan .say { margin: 0 0 16px; color: var(--muted); font-size: .9375rem; }
+    .who-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .who-list span { padding: 4px 12px; border-radius: var(--r); background: var(--surface-2); font-weight: 500; font-size: .9375rem; }
+    .when { display: flex; flex-direction: column; margin-bottom: 16px; }
+    .when .day { color: var(--muted); font-weight: 500; }
+    .when .time { font-size: 2rem; line-height: 2.5rem; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .actions { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+    .actions button { min-height: 56px; border-radius: var(--r); font-weight: 600; font-size: 1.0625rem; border: 1px solid var(--line); background: var(--surface); }
+    .actions .yes { background: var(--accent); color: var(--accent-ink); border-color: transparent; box-shadow: var(--sh-1); }
+    .actions button:disabled { opacity: .45; cursor: default; }
+    .plan .hint { margin: 8px 0; color: var(--muted); font-size: .8125rem; text-align: center; }
+    .plan.answered { padding-bottom: 0; }
+    .plan.answered .actions, .plan.answered .hint { display: none; }
+
+    /* Done card: fades down into the saved list */
+    .done { display: flex; gap: 16px; align-items: center; transition: opacity var(--fast), padding var(--fast); }
+    .done .tick { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); }
+    .done strong { display: block; font-size: 1.0625rem; }
+    .done span { color: var(--muted); font-size: .9375rem; }
+    .done.settled { opacity: .6; padding-block: 8px; }
+
+    /* Empty state */
+    #empty { padding: 24px 0 8px; }
+    #empty .hello { margin: 0; color: var(--muted); font-weight: 500; }
+    #empty h1 { margin: 8px 0; font-size: 1.5rem; line-height: 2rem; letter-spacing: -.02em; font-weight: 600; }
+    #empty p { margin: 0 0 24px; color: var(--muted); }
+    .prompts { display: grid; gap: 8px; }
+    .prompt {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 64px; padding: 16px; text-align: left;
+      border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--sh-1); transition: transform var(--fast), box-shadow var(--fast);
+    }
+    .prompt:hover { box-shadow: var(--sh-2); transform: translateY(-1px); }
+    .prompt small { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .prompt span { font-weight: 500; }
+
+    /* Dock: suggestions, status, then the bar with the mic in the middle */
+    .dock { padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); }
+    #chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 8px; }
+    @media (max-width: 1023px) {
+      #chips { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 0 16px;
+        mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 32px), transparent); }
+      #chips::-webkit-scrollbar { display: none; }
+      #chips button { flex: none; }
+    }
+    #chips button { min-height: 40px; padding: 0 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); font-size: .875rem; box-shadow: var(--sh-1); }
+    .bar { display: grid; grid-template-columns: 1fr 72px 1fr; grid-template-areas: "form mic state"; align-items: center; gap: 16px; }
+    #form { grid-area: form; display: flex; align-items: center; gap: 8px; min-width: 0; height: 48px; padding: 0 4px 0 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
+    #form:focus-within { border-color: var(--muted); }
+    #form input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; outline: none; }
+    #send { width: 40px; height: 40px; border-radius: 10px; border: 0; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); }
+    #send:disabled { opacity: .4; cursor: progress; }
+    #mic {
+      grid-area: mic; width: 72px; height: 72px; border-radius: 50%; border: 0; display: grid; place-items: center;
+      background: var(--accent); color: var(--accent-ink); box-shadow: var(--sh-mic); transition: background var(--fast), transform var(--fast);
+    }
+    #mic:active { transform: scale(.96); }
+    #mic:disabled { cursor: progress; }
+    #mic svg { width: 30px; height: 30px; }
+    #state { grid-area: state; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: .875rem; }
+    #state .label { color: var(--text); font-weight: 600; }
+    #state button { min-height: 40px; padding: 0 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); font-weight: 600; color: var(--text); }
+    #wave { width: 96px; height: 28px; }
+    .timer { font-variant-numeric: tabular-nums; }
+    .round { width: 48px; height: 48px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; box-shadow: var(--sh-1); position: relative; }
+    #type { grid-area: type; justify-self: start; }
+    #lists { grid-area: lists; justify-self: end; }
+    #lists b { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--text); color: var(--bg); font-size: .75rem; line-height: 20px; }
+
+    /* Phones: status on top, text box folded behind the keyboard button */
+    @media (max-width: 1023px) {
+      .bar { grid-template-columns: 1fr 72px 1fr; grid-template-areas: "state state state" "form form form" "type mic lists"; gap: 8px 16px; }
+      #state { justify-content: center; min-height: 40px; }
+      #form { display: none; }
+      .bar.typing #form, body.voice-off #form { display: flex; }
+      body.voice-off #type { display: none; }
+    }
+    body.voice-off .bar { grid-template-areas: "form form form"; }
+    @media (max-width: 1023px) { body.voice-off .bar { grid-template-areas: "state state state" "form form lists"; } }
+
+    /* States */
+    body[data-state="listening"] #mic { background: var(--rec); color: #fff; }
+    body[data-state="thinking"] #mic { opacity: .7; }
+    .dots, .bars { display: inline-flex; gap: 4px; align-items: center; height: 20px; }
+    .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+    .bars i { width: 4px; height: 100%; border-radius: 2px; background: var(--accent); transform-origin: center; }
+    @media (prefers-reduced-motion: no-preference) {
+      body[data-state="listening"] #mic { animation: pulse 1.4s ease-out infinite; }
+      @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--rec) 45%, transparent); } 100% { box-shadow: 0 0 0 18px transparent; } }
+      body[data-state="thinking"] #mic { animation: breathe 1.6s ease-in-out infinite; }
+      @keyframes breathe { 50% { transform: scale(.94); opacity: .55; } }
+      .dots i { animation: blink 1s ease-in-out infinite; }
+      .dots i:nth-child(2) { animation-delay: .15s; }
+      .dots i:nth-child(3) { animation-delay: .3s; }
+      @keyframes blink { 50% { opacity: .25; transform: translateY(-2px); } }
+      .bars i { animation: eq .9s ease-in-out infinite; }
+      .bars i:nth-child(2) { animation-delay: -.3s; }
+      .bars i:nth-child(3) { animation-delay: -.6s; }
+      .bars i:nth-child(4) { animation-delay: -.15s; }
+      @keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      .bars i { transform: scaleY(.6); }
+    }
+
+    /* Side panel cards (desktop) and the bottom sheet (phones) */
+    .card { background: var(--surface); border-radius: var(--r); box-shadow: var(--sh-2); padding: 16px; }
+    .card h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 1rem; font-weight: 600; }
+    .badge { min-width: 24px; padding: 0 8px; border-radius: 12px; background: var(--surface-2); color: var(--muted); font-size: .8125rem; line-height: 24px; text-align: center; }
+    .card ul { list-style: none; margin: 0; padding: 0; }
+    .card li { display: flex; align-items: center; gap: 16px; padding: 8px 0; border-top: 1px solid var(--line); transition: background var(--fast); }
+    .card li:first-child { border-top: 0; }
+    .card li.fresh { background: var(--fresh); border-radius: 8px; }
+    .av { width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2); color: var(--muted); display: grid; place-items: center; font-weight: 600; }
+    .person { flex: 1; min-width: 0; }
+    .person b { font-weight: 600; }
+    .person small { display: block; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+    .due { font-size: .8125rem; font-weight: 600; color: var(--muted); text-align: right; white-space: nowrap; }
+    .due.late { color: var(--danger); }
+    .due.today { color: var(--text); }
+    .card .empty { margin: 0; color: var(--muted); font-size: .875rem; }
+    #sheet { width: 100%; max-width: 560px; max-height: 85dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: var(--r) var(--r) 0 0; background: var(--bg); color: var(--text); box-shadow: var(--sh-2); }
+    #sheet::backdrop { background: rgb(10 14 12 / 45%); }
+    #sheet[open] { animation: up var(--fast) both; }
+    @keyframes up { from { transform: translateY(24px); opacity: 0; } }
+    .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px; }
+    .sheet-head h2 { margin: 0; font-size: 1.0625rem; }
+    #side.in-sheet { display: flex; flex-direction: column; gap: 16px; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
   </style>
 </head>
-<body>
-  <div class="app">
-    <header>
-      <h1>Trishar</h1>
-      <p>Your shop assistant</p>
-    </header>
+<body data-state="">
+  <div class="shell" id="shell">
+    <div class="convo">
+      <header class="top">
+        <span class="brand"><i aria-hidden="true"></i>Trishar</span>
+        <small>· your shop assistant</small>
+      </header>
+      <div id="banners" role="status"></div>
 
-    <div id="banners" role="status"></div>
+      <div class="scroll" id="scroll">
+        <section id="empty" aria-labelledby="hello">
+          <p class="hello"><span lang="te">నమస్తే!</span> Namaste.</p>
+          <h1 id="hello">I'm Trishar. Ask me who needs a follow-up.</h1>
+          <p>I find customers you need to call back and set reminders for them, in Telugu, English or both. I always check with you before saving.</p>
+          <div class="prompts">
+            <button type="button" class="prompt" data-say="Which customers have pending follow-ups?"><small>Ask in English</small><span>Which customers have pending follow-ups?</span></button>
+            <button type="button" class="prompt" data-say="Pending follow-ups ఎవరికి ఉన్నాయి?"><small>Telugu + English</small><span>Pending follow-ups ఎవరికి ఉన్నాయి?</span></button>
+            <button type="button" class="prompt" data-say="Set reminder for them tomorrow at 10 am"><small>Then</small><span>Set reminder for them tomorrow at 10 am</span></button>
+          </div>
+        </section>
+        <ol id="log" aria-live="polite" aria-label="Conversation"></ol>
+      </div>
 
-    <details id="saved">
-      <summary>Saved reminders (<span id="count">0</span>)</summary>
-      <ul id="reminders"></ul>
-      <p class="empty" id="none">No reminders yet.</p>
-    </details>
+      <div class="dock">
+        <div id="chips" role="group" aria-label="Suggestions" hidden></div>
+        <div class="bar" id="bar">
+          <form id="form">
+            <label for="text" class="sr-only">Type a message</label>
+            <input id="text" autocomplete="off" maxlength="300" placeholder="Type instead…">
+            <button type="submit" id="send" aria-label="Send">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </form>
+          <button type="button" id="mic" aria-pressed="false" aria-label="Tap to speak" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          </button>
+          <div id="state" aria-live="polite"></div>
+          <button type="button" id="type" class="round" aria-label="Type instead" aria-expanded="false" aria-controls="form">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg>
+          </button>
+          <button type="button" id="lists" class="round" aria-label="Follow-ups due and saved reminders">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>
+            <b id="lists-count">0</b>
+          </button>
+        </div>
+      </div>
+    </div>
 
-    <ol id="log" aria-live="polite" aria-label="Conversation">
-      <li class="bot">నమస్తే! Ask me which customers have pending follow-ups.</li>
-    </ol>
-
-    <p id="state" aria-live="polite"></p>
-    <div class="chips" id="chips" role="group" aria-label="Quick replies"></div>
-
-    <form id="form">
-      <button type="button" class="round" id="mic" aria-pressed="false" aria-label="Tap to speak" hidden>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-          <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
-        </svg>
-      </button>
-      <label for="text" class="sr-only">Type a message</label>
-      <input id="text" autocomplete="off" maxlength="300" placeholder="Type a message…">
-      <button type="submit" class="round" id="send" aria-label="Send">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 12h15M13 6l6 6-6 6"/>
-        </svg>
-      </button>
-    </form>
+    <aside id="side" aria-label="Follow-ups and reminders">
+      <section class="card">
+        <h2>Pending follow-ups <span class="badge" id="pcount">0</span></h2>
+        <ul id="pending"></ul>
+      </section>
+      <section class="card">
+        <h2>Saved reminders <span class="badge" id="count">0</span></h2>
+        <ul id="reminders"></ul>
+        <p class="empty" id="none">None yet. Ask for the pending list, then set a reminder.</p>
+      </section>
+    </aside>
   </div>
+
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title">Follow-ups and reminders</h2>
+      <button type="button" class="round" id="sheet-close" aria-label="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="sheet-body"></div>
+  </dialog>
   <audio id="player" hidden></audio>
 
   <script>
@@ -157,56 +315,83 @@
     // Random hex id per page load; works on plain http too, where crypto.randomUUID does not.
     const sid = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
-    const IDLE_CHIPS = [
-      ["Which customers have pending follow-ups?"],
-      ["Pending follow-ups ఎవరికి ఉన్నాయి?"],
-      ["Set reminder for them tomorrow at 10 am"],
-    ];
-    const CONFIRM_CHIPS = [["Yes, save", "yes"], ["No", "no"]];
+    const SUGGESTIONS = ["Which customers have pending follow-ups?", "Pending follow-ups ఎవరికి ఉన్నాయి?", "Set reminder for them tomorrow at 10 am"];
     // Listening: stop after this much quiet once speech has started, give up if no speech at
     // all, and never record past the limit Sarvam's quick transcription takes comfortably.
     const QUIET_MS = 900, NO_SPEECH_MS = 6000, MAX_MS = 15000, TURN_TIMEOUT_MS = 20000;
+    const TZ = "Asia/Kolkata";
+    const calm = matchMedia("(prefers-reduced-motion: reduce)");
     let busy = false, unlocked = false, rec = null, lastTap = -Infinity;
 
+    const ICON = {
+      tick: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+      alert: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>',
+    };
+
+    function el(tag, cls, ...kids) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      e.append(...kids);
+      return e;
+    }
+
     function bubble(cls, text) {
-      const li = document.createElement("li");
-      li.className = cls;
-      li.textContent = text;
+      const li = el("li", cls, text);
       log.append(li);
-      li.scrollIntoView({ block: "end" });
+      li.scrollIntoView({ block: "end", behavior: calm.matches ? "auto" : "smooth" });
       return li;
     }
 
-    function button(parent, label, onclick) {
-      const b = document.createElement("button");
+    function button(parent, label, onclick, cls = "small-btn") {
+      const b = el("button", cls, label);
       b.type = "button";
-      b.textContent = label;
       b.onclick = onclick;
       parent.append(b);
       return b;
     }
 
-    // One line under the chat says what Trishar is doing, with a way out where there is one.
-    function setState(text, action) {
-      state.replaceChildren(text);
-      if (action) {
-        state.append(" ");
-        button(state, action[0], action[1]);
+    // What Trishar is doing, next to the mic: idle, listening, thinking or speaking.
+    function setState(kind, stop) {
+      document.body.dataset.state = kind;
+      const label = (t) => el("span", "label", t);
+      const deco = (cls, n) => {
+        const d = el("span", cls, ...Array.from({ length: n }, () => el("i")));
+        d.setAttribute("aria-hidden", "true");
+        return d;
+      };
+      if (kind === "listening") {
+        const wave = el("canvas");
+        wave.id = "wave";
+        wave.hidden = calm.matches;
+        wave.setAttribute("aria-hidden", "true");
+        const timer = el("span", "timer", "0:00");
+        timer.setAttribute("aria-hidden", "true");
+        state.replaceChildren(label("Listening…"), wave, timer, el("span", "", "Tap to stop"));
+      } else if (kind === "starting") {
+        state.replaceChildren(label("Getting ready…"), deco("dots", 3));
+      } else if (kind === "thinking") {
+        state.replaceChildren(label("Thinking…"), deco("dots", 3));
+      } else if (kind === "speaking") {
+        state.replaceChildren(label("Speaking…"), deco("bars", 4));
+        button(state, "Stop", stop, "");
+      } else {
+        state.replaceChildren(mic.hidden ? "" : "Tap the mic and speak");
       }
     }
 
-    function setChips(awaiting) {
-      chips.className = awaiting ? "chips confirm" : "chips";
+    function setChips(show) {
+      chips.hidden = !show;
       chips.replaceChildren();
-      for (const [label, say] of awaiting ? CONFIRM_CHIPS : IDLE_CHIPS) button(chips, label, () => turn(say ?? label));
+      for (const say of SUGGESTIONS) button(chips, say, () => turn(say), "").dataset.say = say;
     }
 
     function setBusy(on) {
       busy = on;
       send.disabled = on;
       mic.disabled = on;
-      mic.setAttribute("aria-label", on ? "Thinking" : "Tap to speak");
-      chips.querySelectorAll("button").forEach((b) => (b.disabled = on));
+      if (on) mic.setAttribute("aria-label", "Thinking");
+      else setMic(false);
+      document.querySelectorAll("[data-say]").forEach((b) => (b.disabled = on || !!b.closest(".answered")));
     }
 
     // iOS lets audio play later only if it was started inside a tap once.
@@ -220,12 +405,36 @@
     function stopSpeaking() {
       player.pause();
       player.removeAttribute("src");
-      setState("");
+      if (document.body.dataset.state === "speaking") setState("");
+    }
+
+    // Filler sounds kept in memory (URL -> blob URL), fetched once at load.
+    const fillers = new Map();
+    function preload(urls) {
+      for (const url of urls) {
+        fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => b && fillers.set(url, URL.createObjectURL(b))).catch(() => {});
+      }
+    }
+
+    // A short "హా…" while Claude thinks. Resolves when it ends or fails, and never after 2 s.
+    function filler(url) {
+      return new Promise((done) => {
+        const finish = () => {
+          clearTimeout(timer);
+          player.onended = player.onerror = null;
+          done();
+        };
+        const timer = setTimeout(finish, 2000);
+        player.onplaying = null;
+        player.onended = player.onerror = finish;
+        player.src = fillers.get(url) ?? url;
+        player.play().catch(finish);
+      });
     }
 
     function speak(id, where) {
       player.src = `/api/speech/${id}`;
-      player.onplaying = () => setState("Speaking…", ["Stop", stopSpeaking]);
+      player.onplaying = () => setState("speaking", stopSpeaking);
       player.onended = () => setState("");
       player.onerror = () => {
         setState("");
@@ -240,12 +449,29 @@
       });
     }
 
-    async function api(path, init = {}) {
+    // A turn that needs Claude answers in two lines (NDJSON): a first line at once, then the reply.
+    async function lines(res, onFirst) {
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let buf = "", last = { success: false, error: "The reply was cut off. Tap Retry." };
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        buf += dec.decode(r.value, { stream: true });
+        for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
+          const line = JSON.parse(buf.slice(0, i));
+          if (line.thinking) onFirst?.(line);
+          else last = line;
+        }
+      }
+      return last;
+    }
+
+    async function api(path, init = {}, onFirst) {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), TURN_TIMEOUT_MS);
       try {
         const res = await fetch(path, { ...init, signal: ctl.signal });
-        const body = await res.json().catch(() => ({ success: false, error: `Server error (${res.status}). Tap Retry.` }));
+        const body = (res.headers.get("content-type") ?? "").includes("ndjson")
+          ? await lines(res, onFirst)
+          : await res.json().catch(() => ({ success: false, error: `Server error (${res.status}). Tap Retry.` }));
         if (!body.success) throw Object.assign(new Error(body.error || `Server error (${res.status}).`), { code: body.code });
         return body;
       } catch (err) {
@@ -257,14 +483,53 @@
       }
     }
 
+    // Dates in India time: "Tomorrow · Sun, 29 Nov" over a large "10:00 AM".
+    const istDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(d);
+    function daysFromToday(iso) {
+      return Math.round((Date.parse(iso.slice(0, 10)) - Date.parse(istDay(new Date()))) / 86_400_000);
+    }
+    let lastWhen = null; // when the last read-back plan fires, for the done card
+    function planCard(li, r) {
+      const at = new Date(r.plan.at);
+      const ahead = daysFromToday(istDay(at));
+      const rel = r.lang === "te" ? ["ఈరోజు", "రేపు", "ఎల్లుండి"][ahead] : ["Today", "Tomorrow", "Day after tomorrow"][ahead];
+      const date = new Intl.DateTimeFormat(r.lang === "te" ? "te-IN" : "en-IN", { timeZone: TZ, weekday: "short", day: "numeric", month: "short" }).format(at);
+      const time = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).format(at).toUpperCase();
+      const who = el("div", "who-list", ...r.plan.customers.map((c) => el("span", "", r.lang === "te" ? c.name_te : c.name)));
+      who.setAttribute("aria-label", "Customers");
+      const actions = el("div", "actions");
+      button(actions, "Yes, save", () => turn("yes"), "yes").dataset.say = "yes";
+      button(actions, "No", () => turn("no"), "").dataset.say = "no";
+      lastWhen = `${rel ? `${rel} · ` : ""}${date}, ${time}`;
+      li.className = "bot plan";
+      li.replaceChildren(
+        el("p", "say", r.display),
+        who,
+        el("div", "when", el("span", "day", rel ? `${rel} · ${date}` : date), el("span", "time", time)),
+        actions,
+        el("p", "hint", r.lang === "te" ? "లేదా “అవును” అని చెప్పండి" : "Or just say “yes” or “avunu”"),
+      );
+    }
+    function doneCard(li, r) {
+      li.className = "bot done";
+      const tick = el("span", "tick");
+      tick.innerHTML = ICON.tick;
+      li.replaceChildren(tick, el("div", "", el("strong", "", `${r.savedCount} ${r.savedCount === 1 ? "reminder" : "reminders"} saved`), el("span", "", lastWhen ?? r.display)));
+      setTimeout(() => li.classList.add("settled"), 1400);
+    }
+
     async function turn(said, mine) {
       if (busy) return;
       unlockAudio();
       stopSpeaking();
+      $("empty").hidden = true;
+      setChips(false);
       setBusy(true);
-      setState("Thinking…");
+      setState("thinking");
       const isText = typeof said === "string";
-      mine = mine ?? bubble("me", isText ? said : "🎤 …");
+      if (!mine) {
+        mine = bubble("me", isText ? said : "🎤 …");
+      }
       const wait = bubble("bot wait", "…");
       try {
         const init = { method: "POST", headers: { "x-session": sid } };
@@ -275,49 +540,91 @@
           init.body = new FormData();
           init.body.append("audio", said, "turn");
         }
-        const r = await api("/api/turn", init);
-        if (r.voiced) {
-          const small = document.createElement("small");
-          small.textContent = "Heard as:";
-          mine.replaceChildren(small, r.heard);
+        const heard = (r) => {
+          if (r.voiced) mine.replaceChildren(el("small", "", "Heard as"), r.heard);
+        };
+        let fillerDone = Promise.resolve();
+        const r = await api("/api/turn", init, (first) => {
+          heard(first);
+          if (first.filler) fillerDone = filler(first.filler);
+        });
+        heard(r);
+        // Earlier plan cards are settled now: their buttons stop answering.
+        log.querySelectorAll(".plan").forEach((p) => p.classList.add("answered"));
+        if (r.plan) planCard(wait, r);
+        else if (r.saved) doneCard(wait, r);
+        else {
+          wait.className = "bot";
+          wait.textContent = r.display;
         }
-        wait.className = "bot";
-        wait.textContent = r.display;
         wait.lang = r.lang;
-        wait.scrollIntoView({ block: "end" }); // the reply is longer than "…"
+        wait.scrollIntoView({ block: "end" });
         if (r.notice) bubble("note", r.notice);
-        setChips(r.awaitingConfirm);
-        if (r.saved) loadReminders();
+        setChips(!r.awaitingConfirm);
+        requestAnimationFrame(() => wait.scrollIntoView({ block: "end" })); // after the dock has resized
+        if (r.saved) loadReminders(true);
         setState("");
+        await fillerDone; // the spoken reply waits for the "హా…" to finish
         if (r.speechId) speak(r.speechId, wait);
       } catch (err) {
         if (!isText && mine.textContent === "🎤 …") mine.textContent = "🎤";
         wait.className = "err";
-        wait.textContent = err.message;
+        wait.innerHTML = ICON.alert;
+        const body = el("div", "", el("span", "", err.message));
+        wait.append(body);
         const retryable = !["VOICE_OFF", "CAPPED", "BAD_AUDIO_TYPE", "BAD_TEXT", "NO_SPEECH"].includes(err.code);
-        if (retryable) button(wait, "Retry", () => (wait.remove(), turn(said, mine)));
+        if (retryable) button(body, "Retry", () => (wait.remove(), turn(said, mine)));
         wait.scrollIntoView({ block: "end" });
+        setChips(true);
         setState("");
       } finally {
         setBusy(false);
       }
     }
 
-    async function loadReminders() {
-      const fmt = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    // Side panel: who is due, and what is saved.
+    function person(name, te, line) {
+      const av = el("span", "av", name[0]);
+      av.setAttribute("aria-hidden", "true");
+      const small = el("small", "", te ? el("span", "", te) : "", te ? " · " : "", line);
+      if (te) small.firstChild.lang = "te";
+      return [av, el("div", "person", el("b", "", name), small)];
+    }
+    function setCounts() {
+      $("lists-count").textContent = $("pcount").textContent; // follow-ups due
+    }
+    async function loadPending() {
+      try {
+        const { pending } = await api("/api/pending");
+        $("pcount").textContent = pending.length;
+        $("pending").replaceChildren(...pending.map((p) => {
+          const d = daysFromToday(p.due);
+          const date = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(new Date(`${p.due}T12:00:00+05:30`));
+          const due = el("span", d < 0 ? "due late" : d === 0 ? "due today" : "due", d < 0 ? `Overdue · ${date}` : d === 0 ? "Today" : d === 1 ? "Tomorrow" : date);
+          return el("li", "", ...person(p.name, p.name_te, `•••• ${p.phoneLast4}`), due);
+        }));
+      } catch (err) {
+        $("pending").replaceChildren(el("li", "empty", err.message));
+      }
+      setCounts();
+    }
+    async function loadReminders(fresh) {
+      const fmt = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
       try {
         const { reminders } = await api("/api/reminders");
+        const before = $("reminders").children.length;
         $("count").textContent = reminders.length;
         $("none").hidden = reminders.length > 0;
-        $("reminders").replaceChildren(...reminders.map((r) => {
-          const li = document.createElement("li");
-          li.textContent = `${r.customerName}: ${fmt.format(new Date(r.at))}`;
+        $("reminders").replaceChildren(...reminders.map((r, i) => {
+          const li = el("li", fresh && i >= before ? "fresh" : "", ...person(r.customerName, "", fmt.format(new Date(r.at))));
           return li;
         }));
+        if (fresh) setTimeout(() => $("reminders").querySelectorAll(".fresh").forEach((li) => li.classList.remove("fresh")), 2400);
       } catch (err) {
         $("none").hidden = false;
         $("none").textContent = err.message;
       }
+      setCounts();
     }
 
     function setMic(on) {
@@ -344,6 +651,7 @@
       ctx.createMediaStreamSource(stream).connect(meter);
       const samples = new Float32Array(meter.fftSize);
       const chunks = [];
+      const levels = [];
       const recorder = new MediaRecorder(stream);
       const started = performance.now();
       let floor = null, spoke = false, quietSince = null, why = "manual";
@@ -354,7 +662,14 @@
         recorder.stop();
       };
       rec = { stop: () => end("manual") };
-      const timer = setInterval(() => {
+      setMic(true);
+      setState("listening");
+      const wave = $("wave"), timer = state.querySelector(".timer");
+      const pen = wave.getContext("2d");
+      const dpr = devicePixelRatio || 1;
+      wave.width = 96 * dpr;
+      wave.height = 28 * dpr;
+      const tick = setInterval(() => {
         meter.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((a, x) => a + x * x, 0) / samples.length);
         const t = performance.now() - started;
@@ -365,23 +680,31 @@
         if (spoke && quietSince !== null && t - quietSince > QUIET_MS) end("quiet");
         else if (!spoke && t > NO_SPEECH_MS) end("nothing");
         else if (t > MAX_MS) end("long");
+        timer.textContent = `0:${String(Math.floor(t / 1000)).padStart(2, "0")}`;
+        // Live waveform: the last 16 loudness readings as bars.
+        levels.push(Math.min(1, level * 10));
+        if (levels.length > 16) levels.shift();
+        if (!wave.hidden) {
+          pen.clearRect(0, 0, wave.width, wave.height);
+          pen.fillStyle = getComputedStyle(document.body).getPropertyValue("--rec");
+          levels.forEach((v, i) => {
+            const h = Math.max(3 * dpr, v * wave.height);
+            pen.fillRect(i * 6 * dpr, (wave.height - h) / 2, 3 * dpr, h);
+          });
+        }
       }, 50);
       recorder.onstop = () => {
-        clearInterval(timer);
+        clearInterval(tick);
         stream.getTracks().forEach((t) => t.stop());
         ctx.close();
         rec = null;
         setMic(false);
-        if (why === "nothing") {
-          setState("");
-          return bubble("note", "I didn't hear anything. Tap the mic and speak, or type.");
-        }
+        setState("");
+        if (why === "nothing") return bubble("note", "I didn't hear anything. Tap the mic and speak, or type.");
         if (why === "long") bubble("note", "I stopped listening after 15 seconds.");
         turn(new Blob(chunks, { type: recorder.mimeType }));
       };
       recorder.start(250);
-      setMic(true);
-      setState("Listening… tap the mic to stop");
     }
 
     mic.onclick = () => {
@@ -403,18 +726,61 @@
       turn(text);
     };
 
+    // Phones: the text box folds behind a keyboard button; the lists open as a bottom sheet.
+    $("type").onclick = () => {
+      const open = $("bar").classList.toggle("typing");
+      $("type").setAttribute("aria-expanded", String(open));
+      if (open) input.focus();
+    };
+    const sheet = $("sheet"), side = $("side");
+    $("lists").onclick = () => {
+      $("sheet-body").append(side);
+      side.classList.add("in-sheet");
+      sheet.showModal();
+    };
+    sheet.addEventListener("close", () => {
+      side.classList.remove("in-sheet");
+      $("shell").append(side);
+    });
+    sheet.addEventListener("click", (e) => e.target === sheet && sheet.close());
+    $("sheet-close").onclick = () => sheet.close();
+    matchMedia("(min-width: 1024px)").addEventListener("change", (e) => e.matches && sheet.open && sheet.close());
+
+    document.querySelectorAll("#empty [data-say]").forEach((b) => (b.onclick = () => turn(b.dataset.say)));
+
+    // Until the server has warmed up, the page says so and its buttons wait.
+    async function whenReady() {
+      for (let i = 0; i < 90; i++) {
+        try {
+          const s = await api("/api/status");
+          if (s.ready) return s;
+        } catch {
+          // the server may still be starting
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      throw new Error("Trishar didn't finish starting. Reload the page in a moment.");
+    }
+
     (async () => {
-      setChips(false);
+      setBusy(true);
+      setState("starting");
+      loadPending();
       loadReminders();
       try {
-        const s = await api("/api/status");
+        const s = await whenReady();
         const banners = [];
         if (s.capped) banners.push("Today's spend limit is reached: text-only demo mode until midnight.");
         if (s.claudeMissing) banners.push("Demo mode: ANTHROPIC_API_KEY missing, so replies use quick rules. Add it to .env.");
         if (s.voiceMissing) banners.push("Voice off: SARVAM_API_KEY missing. Type instead.");
-        $("banners").replaceChildren(...banners.map((t) => Object.assign(document.createElement("p"), { className: "banner", textContent: t })));
+        $("banners").replaceChildren(...banners.map((t) => el("p", "banner", t)));
         mic.hidden = !s.voice || !window.MediaRecorder;
+        document.body.classList.toggle("voice-off", mic.hidden);
+        setBusy(false);
+        setState("");
+        preload(s.fillers ?? []);
       } catch (err) {
+        setState("");
         const e = bubble("err", err.message);
         button(e, "Reload", () => location.reload());
       }

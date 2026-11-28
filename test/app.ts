@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 export const KEYS = { sarvam: "test-sarvam-key-7c41", anthropic: "test-anthropic-key-93be" };
 
-export async function startApp(upstream: string, env: Record<string, string> = {}) {
+// Waits until the server reports ready (warm-up done) unless `waitReady` is false.
+export async function startApp(upstream: string, env: Record<string, string> = {}, waitReady = true) {
   const store = mkdtempSync(join(tmpdir(), "trishar-"));
   const child = spawn(process.execPath, ["src/server.ts"], {
     env: {
@@ -32,6 +33,10 @@ export async function startApp(upstream: string, env: Record<string, string> = {
     child.stdout.on("data", read);
     child.stderr.on("data", read);
   });
+  for (let i = 0; waitReady && i < 100; i++) {
+    if ((await fetch(`${url}/api/health`)).ok) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
   return {
     url,
     store,

@@ -48,6 +48,9 @@ async function open(args: string[] = [], mic = true, init?: () => void): Promise
   await page.evaluate(() => {
     (window as any).states = [];
     new MutationObserver(() => (window as any).states.push(document.getElementById("state")!.textContent)).observe(document.getElementById("state")!, { childList: true, subtree: true, characterData: true });
+    // And each sound that starts playing, with when.
+    (window as any).played = [];
+    document.getElementById("player")!.addEventListener("playing", (e) => (window as any).played.push({ src: (e.target as HTMLAudioElement).src, at: Date.now() }));
   });
   return { browser, page, seen };
 }
@@ -55,6 +58,13 @@ const idle = (page: Page, ms = 25_000) => page.waitForFunction(() => !document.q
 const last = (page: Page, sel: string) => page.locator(sel).last().textContent();
 // Tap the mic and wait until it is really listening (the mic permission check is async).
 const talk = async (page: Page) => (await page.click("#mic"), await page.waitForSelector("#mic[aria-pressed=true]"));
+// Fillers play from memory (blob: URLs, fetched at load) or, before that, from /api/filler.
+const isFiller = (src: string) => src.startsWith("blob:") || src.includes("/api/filler/");
+async function typeIn(page: Page, text: string) {
+  if (!(await page.locator("#text").isVisible())) await page.click("#type");
+  await page.fill("#text", text);
+  await page.press("#text", "Enter");
+}
 const alive = async (page: Page) => !(await page.locator("#send").isDisabled()) && !(await page.locator("#text").isDisabled());
 
 async function check(name: string, fn: () => Promise<string>) {
@@ -77,8 +87,7 @@ await check("Mic denied: clear message, typing still works", async () => {
     await page.waitForSelector("#log .err");
     const err = await last(page, "#log .err");
     must(/blocked/.test(err ?? ""), `error was: ${err}`);
-    await page.fill("#text", "which customers have pending follow-ups");
-    await page.press("#text", "Enter");
+    await typeIn(page, "which customers have pending follow-ups");
     await idle(page);
     must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "typed turn did not answer");
     return `"${err}"; typed turn answered`;
@@ -113,12 +122,14 @@ for (const [name, file] of [["Speech: stops by itself, shows Heard as, answers",
       await talk(page);
       await idle(page);
       const heard = await last(page, "#log .me");
-      must(/^Heard as:/.test(heard ?? ""), `user bubble: ${heard}`);
+      must(/^Heard as/.test(heard ?? ""), `user bubble: ${heard}`);
       must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "no reply");
       await page.waitForFunction(() => (window as any).states.some((s: string) => s.startsWith("Speaking")), null, { timeout: 5000 });
       const states = [...new Set((await page.evaluate(() => (window as any).states)) as string[])].filter(Boolean).map((s) => s.split("…")[0]);
       must(states.includes("Listening") && states.includes("Thinking") && states.includes("Speaking"), `states: ${states}`);
-      return `stopped and answered in ${((Date.now() - t0) / 1000).toFixed(1)} s; states ${states.join(" > ")}`;
+      const played = (await page.evaluate(() => (window as any).played)) as { src: string }[];
+      must(!played.some((p) => isFiller(p.src)), "a keyword phrase played a filler");
+      return `stopped and answered in ${((Date.now() - t0) / 1000).toFixed(1)} s; states ${states.join(" > ")}; no filler`;
     } finally {
       await browser.close();
     }
@@ -160,19 +171,25 @@ await check("Speech-to-text fails: message + Retry, then Retry works", async () 
   }
 });
 
-await check("Claude hangs: quick rules answer within the timeout, with a notice", async () => {
+await check("Claude hangs: a filler plays within 0.5 s, then the quick rules answer with a notice", async () => {
   const { browser, page } = await open();
   try {
     fake.mode.claude = "hang";
-    const t0 = Date.now();
+    if (!(await page.locator("#text").isVisible())) await page.click("#type");
     await page.fill("#text", "set a reminder for them");
+    const t0 = Date.now();
     await page.press("#text", "Enter");
     await idle(page);
     const s = (Date.now() - t0) / 1000;
     const note = await last(page, "#log .note");
     must(/timed out/.test(note ?? ""), `note: ${note}`);
     must(await alive(page), "buttons dead");
-    return `answered in ${s.toFixed(1)} s; "${note}"`;
+    const played = (await page.evaluate(() => (window as any).played)) as { src: string; at: number }[];
+    const fill = played.find((p) => isFiller(p.src));
+    must(fill, "no filler played");
+    const fillMs = fill!.at - t0;
+    must(fillMs < 500, `filler started after ${fillMs} ms`);
+    return `filler started ${fillMs} ms after sending; answered in ${s.toFixed(1)} s; "${note}"`;
   } finally {
     await browser.close();
   }
@@ -182,7 +199,7 @@ await check("Voice reply fails: text stays, Try voice again works", async () => 
   const { browser, page } = await open();
   try {
     fake.mode.tts = "500";
-    await page.click("#chips button >> nth=0");
+    await page.click("[data-say]:visible >> nth=0");
     await idle(page);
     await page.waitForSelector("#log .note button", { timeout: 8000 });
     must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "text reply missing");
@@ -206,7 +223,7 @@ await check("Autoplay refused (iOS rule, simulated): Play reply button, one tap 
     };
   });
   try {
-    await page.click("#chips button >> nth=0");
+    await page.click("[data-say]:visible >> nth=0");
     await idle(page);
     const play = page.locator("#log .bot button", { hasText: "Play reply" });
     await play.waitFor({ timeout: 5000 });
@@ -223,17 +240,17 @@ await check("Double tap on a quick reply sends one turn; yes twice saves once", 
   try {
     let turns = 0;
     page.on("request", (r) => r.url().endsWith("/api/turn") && turns++);
-    await page.dblclick("#chips button >> nth=0");
+    await page.dblclick("[data-say]:visible >> nth=0");
     await idle(page);
     const fromDouble = turns;
     must(fromDouble === 1, `${fromDouble} turns sent`);
-    await page.click("#chips button >> nth=2"); // reminder tomorrow 10 am
+    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am
     await idle(page);
-    await page.click("#chips button >> text=Yes, save");
+    await page.click(".plan button >> text=Yes, save");
     await idle(page);
-    must(/^Done/.test((await last(page, "#log .bot")) ?? ""), "no Done");
-    await page.fill("#text", "yes");
-    await page.press("#text", "Enter");
+    const done = (await last(page, "#log .done")) ?? "";
+    must(/5 reminders saved/.test(done) && /10:00 AM/.test(done), `done card: ${done}`);
+    await typeIn(page, "yes");
     await idle(page);
     const again = await last(page, "#log .bot");
     must(/[Nn]othing/.test(again ?? ""), `second yes: ${again}`);
@@ -244,10 +261,53 @@ await check("Double tap on a quick reply sends one turn; yes twice saves once", 
   }
 });
 
+await check("Phone: follow-ups and reminders open as a bottom sheet; Escape closes it", async () => {
+  const { browser, page } = await open();
+  try {
+    must(!(await page.locator("#pending").isVisible()), "lists visible without opening");
+    await page.click("#lists");
+    await page.locator("#sheet #pending li").first().waitFor({ timeout: 3000 });
+    const rows = await page.locator("#sheet #pending li").count();
+    const last4 = await page.locator("#sheet #pending li small").first().textContent();
+    must(rows === 5 && /•••• \d{4}$/.test(last4 ?? ""), `rows ${rows}, "${last4}"`);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !(document.getElementById("sheet") as HTMLDialogElement).open);
+    must(!(await page.locator("#pending").isVisible()), "still open after Escape");
+    return `${rows} follow-ups with last 4 digits only; Escape closed it`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Starting up: the page says Getting ready and its buttons wait until the server is warm", async () => {
+  fake.mode.tts = "hang"; // warm-up waits out the 5 s TTS timeout
+  const calls = fake.calls.tts;
+  const slow = await startApp(fake.url, {}, false);
+  while (fake.calls.tts < calls + 7) await new Promise((r) => setTimeout(r, 20)); // all 7 warm-up calls are hanging
+  reset();
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+    await page.goto(slow.url);
+    await page.waitForFunction(() => document.getElementById("state")!.textContent!.startsWith("Getting ready"));
+    must(await page.locator("#send").isDisabled(), "send works before ready");
+    must(await page.locator("[data-say] >> nth=0").isDisabled(), "prompt works before ready");
+    must(await page.locator("#mic").isHidden(), "mic shown before ready");
+    const t0 = Date.now();
+    await page.waitForFunction(() => !document.getElementById("mic")!.hidden, null, { timeout: 12_000 });
+    must(!(await page.locator("#state").textContent())!.startsWith("Getting ready"), "still says Getting ready");
+    must(!(await page.locator("[data-say] >> nth=0").isDisabled()), "prompt still waiting");
+    return `"Getting ready…" with buttons waiting, then ready ${((Date.now() - t0) / 1000).toFixed(1)} s later`;
+  } finally {
+    await browser.close();
+    await slow.stop();
+  }
+});
+
 await check("Keys never reach the browser (page, scripts, every response)", async () => {
   const { browser, page, seen } = await open();
   try {
-    await page.click("#chips button >> nth=0");
+    await page.click("[data-say]:visible >> nth=0");
     await idle(page);
     await page.waitForTimeout(1500);
     const html = await page.content();
