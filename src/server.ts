@@ -1,11 +1,11 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { claudeOn, needsClaude, neutral, rules, understand } from "./brain.ts";
+import { askClaude, claudeOn, needsClaude, neutral, rules, understand } from "./brain.ts";
 import { istDate, respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
 import { cost, Limits } from "./limits.ts";
 import {
@@ -26,7 +26,8 @@ const MAX_AUDIO = 5 * 1024 * 1024;
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mpeg"]);
 const TextBody = z.object({ text: z.string().trim().min(1).max(300) });
 
-const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
+const SEED = "data/customers.json"; // read-only: the app never writes customers
+let customers: Customer[] = JSON.parse(readFileSync(SEED, "utf8"));
 const limits = new Limits({
   perMinute: num("TURNS_PER_MINUTE", 10),
   perDay: 200,
@@ -98,6 +99,24 @@ app.get("/api/pending", (c) => {
     .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te, phoneLast4: x.phone.slice(-4), due: istDate(now, x.dueInDays ?? 0) }))
     .sort((a, b) => a.due.localeCompare(b.due));
   return c.json({ success: true, pending });
+});
+
+// Starts the demo again: saved reminders cleared, conversations forgotten, customers re-read
+// from the seed. The spend total stays, so a reset never lifts the daily cap. The session
+// header keeps other sites' forms from triggering it.
+app.post("/api/reset", (c) => {
+  if (!/^[0-9a-f]{32}$/.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
+  try {
+    rmSync(STORE, { force: true });
+    customers = JSON.parse(readFileSync(SEED, "utf8"));
+  } catch {
+    console.error("reset: failed");
+    return fail(c, 500, "Could not reset the demo. Try again.", "RESET_FAILED");
+  }
+  sessions.clear();
+  console.log("demo reset");
+  return c.json({ success: true });
 });
 
 // Saved reminders, oldest first.
@@ -367,21 +386,33 @@ serve({ fetch: app.fetch, port: PORT }, (info) => {
 });
 
 // Ready means the first turn is as quick as the rest: the voices list is loaded, the filler
-// sounds are made, and one call to Sarvam has answered (DNS, TLS and its warm path).
-// A failed warm-up is logged and the app still opens: voice may then be slow or fail, and
-// every turn says so, which beats a page stuck on "Getting ready".
+// sounds are made, one call to Sarvam has answered (DNS, TLS and its warm path), and one call
+// to Claude has compiled the intent schema (the first call after a while takes ~3 s).
+// A failed warm-up is logged and the app still opens: voice or Claude may then be slow, which
+// beats a page stuck on "Getting ready".
 async function warmUp() {
   const t0 = Date.now();
+  const calls: Promise<unknown>[] = [];
   if (voiceOn && !limits.capped()) {
-    const fillers = claudeOn ? (["te", "en"] as const).flatMap((lang) => FILLERS[lang].map((t, i) => cachedTts(fillerFile(lang, i), t, lang, voice))) : [];
-    const probe = synthesize("నమస్తే", "te").then(async ({ res, stop }) => {
-      await res.arrayBuffer();
-      stop();
-    });
+    if (claudeOn) for (const lang of ["te", "en"] as const) FILLERS[lang].forEach((t, i) => calls.push(cachedTts(fillerFile(lang, i), t, lang, voice)));
+    calls.push(
+      synthesize("నమస్తే", "te").then(async ({ res, stop }) => {
+        await res.arrayBuffer();
+        stop();
+      }),
+    );
     limits.spend(cost.tts(6, voice.model));
-    const failed = (await Promise.allSettled([...fillers, probe])).filter((r) => r.status === "rejected").length;
-    if (failed) console.error(`warm-up: ${failed} of ${fillers.length + 1} voice calls failed`);
   }
+  if (claudeOn && !limits.capped()) {
+    calls.push(
+      askClaude("Hello", new Date(), false).then((u) => {
+        if (u.tokens) limits.spend(cost.claude(u.tokens.input, u.tokens.output));
+        if (u.via !== "claude") throw new Error("claude");
+      }),
+    );
+  }
+  const failed = (await Promise.allSettled(calls)).filter((r) => r.status === "rejected").length;
+  if (failed) console.error(`warm-up: ${failed} of ${calls.length} calls failed`);
   ready = true;
   console.log(`ready in ${Date.now() - t0} ms${manifest ? "" : " (no /voices list)"}`);
 }

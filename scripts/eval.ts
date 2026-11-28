@@ -4,12 +4,12 @@
 // Writes eval/results.md. Claude costs well under ₹1 a run.
 import { readFileSync, writeFileSync } from "node:fs";
 import { askClaude, claudeOn, rules, understand } from "../src/brain.ts";
-import { istDate, respond, type Customer, type Intent, type Session } from "../src/flow.ts";
+import { IN_RANGE, istDate, respond, type Customer, type Intent, type Session } from "../src/flow.ts";
 import { spokenWhen } from "../src/words.ts";
 import { checkIntent, load, type Utterance } from "./check.ts";
 // The 15 are the headline. The 5 unseen phrasings were written after the rules, to show
 // what happens to words the rules do not know.
-const utterances: Utterance[] = [...load("eval/utterances.json"), ...load("eval/unseen.json")];
+const utterances: Utterance[] = [...load("eval/utterances.json"), ...load("eval/unseen.json"), ...load("eval/filters.json")];
 const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
 const due = customers.filter((c) => c.followUp);
 const now = new Date();
@@ -24,7 +24,12 @@ function checkReply(u: Utterance, got: Intent): string[] {
   const r = respond(got, s, now, customers, save);
   const names = due.map((c) => (got.lang === "te" ? c.name_te : c.name));
   if (got.lang === "te" && /Ramesh|Lakshmi|Prasad/.test(r.speech)) bad.push("English names in Telugu speech");
-  if (got.intent === "list_pending" && !names.every((n) => r.speech.includes(n))) bad.push("names missing");
+  if (got.intent === "list_pending") {
+    // Exactly the customers the asked-for range covers: no one missing, no one extra.
+    const want = due.filter((c) => IN_RANGE[u.expect.range ?? "all"](c.dueInDays ?? 0)).map((c) => (got.lang === "te" ? c.name_te : c.name));
+    if (!want.every((n) => r.speech.includes(n))) bad.push("names missing");
+    if (names.some((n) => !want.includes(n) && r.speech.includes(n))) bad.push("names that are not due");
+  }
   if (got.intent === "set_reminder" && u.expect.time) {
     const at = new Date(`${istDate(now, u.expect.day ?? 1)}T${u.expect.time}:00+05:30`);
     if (!names.every((n) => r.speech.includes(n))) bad.push("names missing");
@@ -48,7 +53,8 @@ async function run(name: string, read: (u: Utterance) => Promise<Intent>): Promi
     rows.push({ id: u.id, kind: u.kind, ok: !bad.length, why: bad.join(", "), ms });
   }
   const main = rows.filter((r) => r.kind !== "Unseen");
-  console.log(`${name}: ${main.filter((r) => r.ok).length}/${main.length} pass, unseen ${rows.filter((r) => r.kind === "Unseen" && r.ok).length}/5`);
+  const main15 = main.filter((r) => r.kind !== "Filter");
+  console.log(`${name}: ${main15.filter((r) => r.ok).length}/${main15.length} pass, unseen ${rows.filter((r) => r.kind === "Unseen" && r.ok).length}/5, filters ${rows.filter((r) => r.kind === "Filter" && r.ok).length}/12`);
   return rows;
 }
 
@@ -63,13 +69,14 @@ const results: [string, Row[]][] = [];
 for (const [name, read] of paths) results.push([name, await run(name, read)]);
 
 const p50 = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
-let md = `# Eval results\n\nRun ${now.toISOString()} on 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings written after the rules. A row passes when the intent, date, time and language are right **and** the reply follows the speech rules (Telugu names in Telugu script, the day and time in the spoken line, saved only after yes).\n\n`;
-md += `| Path | Pass (15) | Telugu | English | Mixed | Unseen | p50 time |\n|---|---|---|---|---|---|---|\n`;
+let md = `# Eval results\n\nRun ${now.toISOString()} on 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings written after the rules and 12 date-filter phrasings (today, tomorrow, overdue, this week; Telugu, English, mixed). A row passes when the intent, date, time and language are right **and** the reply follows the speech rules (Telugu names in Telugu script, the day and time in the spoken line, saved only after yes).\n\n`;
+md += `| Path | Pass (15) | Telugu | English | Mixed | Unseen | Filters | p50 time |\n|---|---|---|---|---|---|---|---|\n`;
 for (const [name, rows] of results) {
   const by = (k: string) => `${rows.filter((r) => r.kind === k && r.ok).length}/5`;
-  const main = rows.filter((r) => r.kind !== "Unseen");
+  const main = rows.filter((r) => ["Telugu", "English", "Mixed"].includes(r.kind));
   const pass = main.filter((r) => r.ok).length;
-  md += `| ${name} | ${pass}/15 (${Math.round((pass / 15) * 100)}%) | ${by("Telugu")} | ${by("English")} | ${by("Mixed")} | ${by("Unseen")} | ${p50(rows.map((r) => r.ms))} ms |\n`;
+  const filters = `${rows.filter((r) => r.kind === "Filter" && r.ok).length}/12`;
+  md += `| ${name} | ${pass}/15 (${Math.round((pass / 15) * 100)}%) | ${by("Telugu")} | ${by("English")} | ${by("Mixed")} | ${by("Unseen")} | ${filters} | ${p50(rows.map((r) => r.ms))} ms |\n`;
 }
 for (const [name, rows] of results) {
   const failed = rows.filter((r) => !r.ok);

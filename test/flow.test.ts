@@ -30,17 +30,17 @@ test("the voice gets the day and time with digits, for Sarvam to read", () => {
 });
 
 test("demo rules read English, Telugu and mixed speech", () => {
-  assert.deepEqual(rules("Which customer has pending follow?", now), { intent: "list_pending", date: null, time: null, lang: "en" });
+  assert.deepEqual(rules("Which customer has pending follow?", now), { intent: "list_pending", date: null, time: null, lang: "en", range: "all" });
   assert.equal(rules("Pending follow-ups ఎవరికి ఉన్నాయి?", now).lang, "te");
-  assert.deepEqual(rules("Set reminder for them tomorrow at 10 am", now), { intent: "set_reminder", date: "2026-11-29", time: "10:00", lang: "en" });
-  assert.deepEqual(rules("రేపు సాయంత్రం 4 కి reminder పెట్టు", now), { intent: "set_reminder", date: "2026-11-29", time: "16:00", lang: "te" });
+  assert.deepEqual(rules("Set reminder for them tomorrow at 10 am", now), { intent: "set_reminder", date: "2026-11-29", time: "10:00", lang: "en", range: "all" });
+  assert.deepEqual(rules("రేపు సాయంత్రం 4 కి reminder పెట్టు", now), { intent: "set_reminder", date: "2026-11-29", time: "16:00", lang: "te", range: "all" });
   // Speech-to-text writes digits and English words in Telugu script.
   assert.equal(rules("రేపు ఉదయం 10:00 AM-కు రిమైండర్ పెట్టు", now).time, "10:00");
   // Heard this way by auto-detect speech-to-text; once read as "confirm" because of పెట్టు.
   assert.equal(fast("రేపు మార్నింగ్ 10కి రిమైండర్ పెట్టు.", now)?.intent, "set_reminder");
   assert.equal(rules("repu udayam padi gantalaki reminder pettu", now).time, "10:00");
   assert.equal(rules("రేపు పదిన్నరకు reminder", now).time, "10:30");
-  assert.deepEqual(rules("వాళ్ళందరికీ రేపు సాయంత్రం 5 గంటలకు రిమైండ్ చెయ్యి", now), { intent: "set_reminder", date: "2026-11-29", time: "17:00", lang: "te" });
+  assert.deepEqual(rules("వాళ్ళందరికీ రేపు సాయంత్రం 5 గంటలకు రిమైండ్ చెయ్యి", now), { intent: "set_reminder", date: "2026-11-29", time: "17:00", lang: "te", range: "all" });
   assert.equal(rules("సరే, సేవ్ చేయి", now).intent, "confirm");
   for (const yes of ["yes", "Avunu", "సరే", "ok save it"]) assert.equal(rules(yes, now).intent, "confirm", yes);
   for (const no of ["no", "vaddu", "వద్దు", "cancel"]) assert.equal(rules(no, now).intent, "cancel", no);
@@ -107,6 +107,31 @@ test("Telugu speech: Telugu script names, and the time as Sarvam should read it"
     const list = respond(ask("list_pending", { lang: "te" }), s, now, customers, () => {}, { rng: () => i / 6 });
     assert.doesNotMatch(list.speech, /Ramesh/);
   }
+});
+
+test("date filters: tomorrow lists only Sunitha, and 'them' then means only her", () => {
+  const listed = (range: Intent["range"], lang: Intent["lang"] = "en") => {
+    const s: Session = {};
+    const r = respond(ask("list_pending", { range, lang }), s, now, customers, () => {}, { rng: () => 0 });
+    return { s, r, names: customers.filter((c) => s.listed?.includes(c.id)).map((c) => c.name) };
+  };
+  assert.deepEqual(listed("tomorrow").names, ["Sunitha"]);
+  assert.deepEqual(listed("today").names, ["Lakshmi"]);
+  assert.deepEqual(listed("overdue").names, ["Ramesh", "Venkatesh"]);
+  assert.deepEqual(listed("week").names, ["Lakshmi", "Sunitha", "Prasad"]);
+  assert.equal(listed("all").names.length, 5);
+  assert.equal(listed(undefined).names.length, 5);
+  assert.match(listed("tomorrow", "te").r.display, /^రేపు ఒక్కరికే follow-up ఉంది\. సునీత\.$/);
+  assert.equal(rules("రేపటి ఫాలో అప్స్ ఏమున్నాయో", now).range, "tomorrow");
+
+  const { s } = listed("tomorrow");
+  const read = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), s, now, customers, () => {});
+  assert.deepEqual(s.proposal?.customers.map((c) => c.name), ["Sunitha"]);
+  assert.doesNotMatch(read.display, /Ramesh/);
+
+  const empty: Session = {};
+  respond(ask("list_pending", { range: "tomorrow" }), empty, now, customers.map((c) => ({ ...c, dueInDays: 5 })), () => {});
+  assert.match(respond(ask("list_pending", { range: "tomorrow" }), empty, now, customers.map((c) => ({ ...c, dueInDays: 5 })), () => {}).display, /^No|^Nothing/);
 });
 
 test("the same wording never plays twice in a row", () => {

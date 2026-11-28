@@ -9,7 +9,8 @@
     "start": "node src/server.ts",
     "test": "node --test test/*.test.ts",
     "test:browser": "node scripts/browser-check.ts",
-    "latency": "node scripts/latency.ts"
+    "latency": "node scripts/latency.ts",
+    "reset": "node scripts/reset.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",

@@ -224,10 +224,13 @@
     .person { flex: 1; min-width: 0; }
     .person b { font-weight: 600; }
     .person small { display: block; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+    .phone { white-space: nowrap; } /* the masked number never splits across lines */
     .due { font-size: .8125rem; font-weight: 600; color: var(--muted); text-align: right; white-space: nowrap; }
     .due.late { color: var(--danger); }
     .due.today { color: var(--text); }
     .card .empty { margin: 0; color: var(--muted); font-size: .875rem; }
+    .side-foot { display: flex; justify-content: center; }
+    .side-foot button { min-height: 48px; padding: 0 16px; border: 0; background: none; color: var(--muted); font-size: .8125rem; text-decoration: underline; text-underline-offset: 3px; }
     #sheet { width: 100%; max-width: 560px; max-height: 85dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: var(--r) var(--r) 0 0; background: var(--bg); color: var(--text); box-shadow: var(--sh-2); }
     #sheet::backdrop { background: rgb(10 14 12 / 45%); }
     #sheet[open] { animation: up var(--fast) both; }
@@ -295,6 +298,9 @@
         <ul id="reminders"></ul>
         <p class="empty" id="none">None yet. Ask for the pending list, then set a reminder.</p>
       </section>
+      <footer class="side-foot">
+        <button type="button" id="reset">Reset demo</button>
+      </footer>
     </aside>
   </div>
 
@@ -601,7 +607,7 @@
           const d = daysFromToday(p.due);
           const date = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(new Date(`${p.due}T12:00:00+05:30`));
           const due = el("span", d < 0 ? "due late" : d === 0 ? "due today" : "due", d < 0 ? `Overdue · ${date}` : d === 0 ? "Today" : d === 1 ? "Tomorrow" : date);
-          return el("li", "", ...person(p.name, p.name_te, `•••• ${p.phoneLast4}`), due);
+          return el("li", "", ...person(p.name, p.name_te, el("span", "phone", `••••\u00a0${p.phoneLast4}`)), due);
         }));
       } catch (err) {
         $("pending").replaceChildren(el("li", "empty", err.message));
@@ -745,6 +751,17 @@
     sheet.addEventListener("click", (e) => e.target === sheet && sheet.close());
     $("sheet-close").onclick = () => sheet.close();
     matchMedia("(min-width: 1024px)").addEventListener("change", (e) => e.matches && sheet.open && sheet.close());
+
+    // Starts the demo again: the server clears saved reminders, then the page starts fresh.
+    $("reset").onclick = async () => {
+      if (!confirm("Reset the demo? Saved reminders are cleared and the conversation starts again.")) return;
+      try {
+        await api("/api/reset", { method: "POST", headers: { "x-session": sid } });
+        location.reload();
+      } catch (err) {
+        $("reset").textContent = `${err.message} Tap to try again.`;
+      }
+    };
 
     document.querySelectorAll("#empty [data-say]").forEach((b) => (b.onclick = () => turn(b.dataset.say)));
 
