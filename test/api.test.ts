@@ -173,6 +173,26 @@ test("yes with nothing pending, yes twice, cancel: saved exactly once", async ()
   assert.equal(reminders.length, 5);
 });
 
+test("side panel and cards: pending shows only a phone's last 4 digits; the read-back carries its plan", async () => {
+  reset();
+  const all = JSON.parse(readFileSync("data/customers.json", "utf8")) as { phone: string }[];
+  const body = await (await fetch(`${app.url}/api/pending`)).text();
+  const { pending } = JSON.parse(body);
+  assert.equal(pending.length, 5);
+  assert.deepEqual(pending.map((p: { due: string }) => p.due), [...pending.map((p: { due: string }) => p.due)].sort(), "soonest due first");
+  assert.ok(pending.every((p: { phoneLast4: string }) => /^\d{4}$/.test(p.phoneLast4)));
+  for (const { phone } of all) assert.ok(!body.includes(phone.slice(-10, -4)), "no more of a phone than its last 4 digits");
+
+  const s = sid();
+  const read = await (await say(app.url, s, "Set reminder for them tomorrow at 10 am")).json();
+  assert.equal(read.plan.customers.length, 5);
+  assert.deepEqual(Object.keys(read.plan.customers[0]).sort(), ["id", "name", "name_te"]);
+  assert.ok(!Number.isNaN(Date.parse(read.plan.at)));
+  const done = await (await say(app.url, s, "yes")).json();
+  assert.equal(done.plan, null);
+  assert.equal(done.savedCount, 5);
+});
+
 test("double tap: a second turn for the same session while one is running is refused", async () => {
   reset();
   fake.mode.claude = "hang";

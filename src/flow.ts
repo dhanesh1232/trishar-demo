@@ -11,7 +11,7 @@ export type Intent = {
   time: string | null; // HH:MM, 24-hour
   lang: Lang;
 };
-export type Customer = { id: string; name: string; name_te: string; followUp: boolean };
+export type Customer = { id: string; name: string; name_te: string; phone: string; followUp: boolean; dueInDays?: number };
 export type Reminder = {
   id: string;
   customerId: string;

@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { claudeOn, needsClaude, neutral, rules, understand } from "./brain.ts";
-import { respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
+import { istDate, respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
 import { cost, Limits } from "./limits.ts";
 import {
   clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
@@ -82,6 +82,16 @@ app.get("/api/status", (c) => {
     // Filler sounds to fetch ahead, so one plays without a network trip while Claude thinks.
     fillers: voiceOn && claudeOn && !capped ? (["te", "en"] as const).flatMap((l) => FILLERS[l].map((_, i) => `/api/filler/${l}/${i}`)) : [],
   });
+});
+
+// Pending follow-ups for the side panel, soonest due first. A phone leaves only as its last 4 digits.
+app.get("/api/pending", (c) => {
+  const now = new Date();
+  const pending = customers
+    .filter((x) => x.followUp)
+    .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te, phoneLast4: x.phone.slice(-4), due: istDate(now, x.dueInDays ?? 0) }))
+    .sort((a, b) => a.due.localeCompare(b.due));
+  return c.json({ success: true, pending });
 });
 
 // Saved reminders, oldest first.
@@ -163,12 +173,12 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     if (s.lang && neutral(text)) u.intent.lang = s.lang;
     s.lang = u.intent.lang;
 
-    let saved = false;
+    let saved = 0;
     let reply;
     try {
       reply = respond(u.intent, s, now, customers, (r) => {
         saveReminders(r);
-        saved = true;
+        saved = r.length;
       });
     } catch {
       console.error("save: failed");
@@ -189,7 +199,10 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       speechId,
       lang: u.intent.lang,
       awaitingConfirm: Boolean(s.proposal),
-      saved,
+      // The read-back as data, for the plan card: who and when, no phone numbers.
+      plan: s.proposal ? { at: s.proposal.at, customers: s.proposal.customers.map(({ id, name, name_te }) => ({ id, name, name_te })) } : null,
+      saved: saved > 0,
+      savedCount: saved,
       via: u.via,
       notice: notices.join(" ") || null,
     };
