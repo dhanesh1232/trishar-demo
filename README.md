@@ -92,7 +92,7 @@ You can narrow the list by day: "రేపటి ఫాలో అప్స్ �
 
 | Check | Command | Latest result |
 |---|---|---|
-| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 27/27 pass |
+| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 28/28 pass |
 | Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, Claude hang with filler, autoplay refused, double tap, bottom sheet, masked phone on one line, reset demo, Getting ready on start) | `npm run test:browser` | 16/16 pass, [eval/browser.md](eval/browser.md) |
 | Screenshots: empty, listening, plan and done at 375 and 1440 px, plus the phone bottom sheet | `node scripts/screens.ts shots/after` | `shots/before/`, `shots/after/` |
 | Eval: 15 utterances (5 Telugu, 5 English, 5 mixed), 5 unseen phrasings, 12 date filters (today, tomorrow, overdue, this week in Telugu, English and mixed) | see below | App 15/15, unseen 5/5, filters 12/12; keyword rules alone 15/15, unseen 0/5, filters 12/12, [eval/results.md](eval/results.md) |

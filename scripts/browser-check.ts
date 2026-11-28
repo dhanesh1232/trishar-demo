@@ -309,8 +309,9 @@ await check("Reset demo (from the phone's sheet): asks first, then reminders are
     let asked = "";
     page.once("dialog", (d) => ((asked = d.message()), d.accept()));
     await page.click("#lists");
+    const reloaded = page.waitForEvent("load"); // before the click, so a quick reload is not missed
     await page.click("#sheet #reset");
-    await page.waitForEvent("load");
+    await reloaded;
     await page.waitForFunction(() => !document.getElementById("mic")!.hidden && document.getElementById("count")!.textContent === "0");
     must(/Reset the demo\?/.test(asked), `confirm text: ${asked}`);
     return `asked "${asked.split("?")[0]}?", then 0 saved reminders after the reload`;

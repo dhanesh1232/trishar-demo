@@ -123,6 +123,9 @@ test("date filters: tomorrow lists only Sunitha, and 'them' then means only her"
   assert.equal(listed(undefined).names.length, 5);
   assert.match(listed("tomorrow", "te").r.display, /^రేపు ఒక్కరికే follow-up ఉంది\. సునీత\.$/);
   assert.equal(rules("రేపటి ఫాలో అప్స్ ఏమున్నాయో", now).range, "tomorrow");
+  // గడువు alone is "deadline": a deadline today is today, an expired one is overdue.
+  assert.equal(rules("ఈరోజు గడువు ఉన్న ఫాలో అప్స్ ఏవి?", now).range, "today");
+  assert.equal(rules("గడువు దాటిన ఫాలో అప్స్ ఏవి?", now).range, "overdue");
 
   const { s } = listed("tomorrow");
   const read = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), s, now, customers, () => {});
@@ -130,8 +133,12 @@ test("date filters: tomorrow lists only Sunitha, and 'them' then means only her"
   assert.doesNotMatch(read.display, /Ramesh/);
 
   const empty: Session = {};
-  respond(ask("list_pending", { range: "tomorrow" }), empty, now, customers.map((c) => ({ ...c, dueInDays: 5 })), () => {});
-  assert.match(respond(ask("list_pending", { range: "tomorrow" }), empty, now, customers.map((c) => ({ ...c, dueInDays: 5 })), () => {}).display, /^No|^Nothing/);
+  const later = customers.map((c) => ({ ...c, dueInDays: 5 }));
+  assert.match(respond(ask("list_pending", { range: "tomorrow" }), empty, now, later, () => {}).display, /^No|^Nothing/);
+  // "Them" after an empty list: no one is reminded, and the reply is about that list.
+  const them = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), empty, now, later, () => {});
+  assert.match(them.display, /list was empty/);
+  assert.equal(empty.proposal, undefined);
 });
 
 test("the same wording never plays twice in a row", () => {

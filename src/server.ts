@@ -59,6 +59,7 @@ function remember(id: string, s: Session): void {
   if (sessions.size > 500) sessions.delete(sessions.keys().next().value!);
 }
 const busy = new Set<string>(); // sessions with a turn in flight
+let resets = 0; // a turn that started before a reset must not write its old session back
 
 // Behind a local tunnel (cloudflared) every request arrives from a private address, so the
 // tunnel's client-IP header is used then. It can be faked on the LAN; the spend cap still holds.
@@ -108,13 +109,15 @@ app.post("/api/reset", (c) => {
   if (!/^[0-9a-f]{32}$/.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
   if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
   try {
+    const seed: Customer[] = JSON.parse(readFileSync(SEED, "utf8")); // read first: a bad seed deletes nothing
     rmSync(STORE, { force: true });
-    customers = JSON.parse(readFileSync(SEED, "utf8"));
+    customers = seed;
   } catch {
     console.error("reset: failed");
     return fail(c, 500, "Could not reset the demo. Try again.", "RESET_FAILED");
   }
   sessions.clear();
+  resets++;
   console.log("demo reset");
   return c.json({ success: true });
 });
@@ -191,8 +194,10 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
 
   const now = new Date();
   const s = sessions.get(sid) ?? {};
-  const answer = async (): Promise<{ status: 200 | 500; body: object }> => {
+  const started = resets;
+  const answer = async (): Promise<{ status: 200 | 409 | 500; body: object }> => {
     const u = await understand(text, now, Boolean(s.proposal), !capped);
+    if (resets !== started) return { status: 409, body: { success: false, error: "The demo was reset. Please ask again.", code: "RESET" } };
     if (u.tokens) limits.spend(cost.claude(u.tokens.input, u.tokens.output));
     if (u.notice) notices.push(u.notice);
     // "ok" or "yes" carries no language: keep the one the owner was already using.

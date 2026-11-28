@@ -286,6 +286,21 @@ test("reset demo: reminders cleared, a waiting yes forgotten, session header nee
   assert.equal(await reminders(), 0);
 });
 
+test("a turn still running during a reset does not bring back its old read-back", async () => {
+  reset();
+  const s = sid();
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am"); // a read-back waits for yes
+  fake.mode.claude = "hang";
+  const inFlight = say(app.url, s, "set a reminder for them").then(final); // goes to Claude, ~9 s
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await fetch(`${app.url}/api/reset`, { method: "POST", headers: { "x-session": sid() } })).status, 200);
+  const r = await inFlight;
+  assert.equal(r.code, "RESET");
+  reset();
+  assert.match((await (await say(app.url, s, "yes")).json()).display, /[Nn]othing/, "the old read-back stayed gone");
+  assert.equal((await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length, 0);
+});
+
 test("rate limit per visitor: the next turn past the limit gets 429", async () => {
   const limited = await startApp(fake.url, { TURNS_PER_MINUTE: "3" });
   try {

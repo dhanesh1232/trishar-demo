@@ -86,6 +86,7 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `${f.names}. ${f.n === 1 ? "That's the one" : `That's ${f.who}`} ${f.scope}.`,
     ],
     noneIn: [(f) => `No follow-ups ${f.scope}.`, (f) => `Nothing ${f.scope} right now.`],
+    nobodyListed: [() => "That list was empty, so there's no one to remind. Ask me who has pending follow-ups."],
     askWhen: [() => "When should I remind you? You can say, tomorrow at ten.", () => "Sure. What day and time?"],
     past: [() => "That time has already gone. Tell me a later time.", () => "That's in the past. Please pick a later time."],
     readBack: [
@@ -120,6 +121,7 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `${f.names}. ${f.scope} follow-up ${f.n === 1 ? "వీరికే" : "వీళ్ళకి"}.`,
     ],
     noneIn: [(f) => `${f.scope} ఎవరికీ follow-up లేదు.`, (f) => `${f.scope} follow-ups ఏమీ లేవు.`],
+    nobodyListed: [() => "ఆ list లో ఎవరూ లేరు, అందుకే reminder పెట్టలేను. ముందు pending follow-ups ఎవరికి ఉన్నాయో అడగండి."],
     askWhen: [() => "ఎప్పుడు గుర్తు చేయాలి? రేపు పది గంటలకు, అలా చెప్పండి.", () => "సరే. ఏ రోజు, ఏ టైమ్ కి?"],
     past: [() => "ఆ టైమ్ అయిపోయింది. ఇంకొంచెం తర్వాతి టైమ్ చెప్పండి.", () => "అది ఇప్పటికే దాటిపోయింది. వేరే టైమ్ చెప్పండి."],
     readBack: [
@@ -185,7 +187,7 @@ export function respond(
       delete s.proposal;
       // "Them" is whoever the last list named; before any list, everyone due.
       const targets = s.listed ? due.filter((c) => s.listed!.includes(c.id)) : due;
-      if (!targets.length) return say("nonePending");
+      if (!targets.length) return say(s.listed ? "nobodyListed" : "nonePending");
       const at = it.date && it.time ? istInstant(it.date, it.time) : null;
       if (!at) return say("askWhen");
       if (at <= now) return say("past");

@@ -129,7 +129,7 @@ export function rules(text: string, now: Date): Intent {
   // Which follow-ups a list asks for; other intents carry "all".
   const range: Range = intent !== "list_pending"
     ? "all"
-    : /overdue|\blate\b|aalasya|gaduvu|ఆలస్య|గడువు/.test(s)
+    : /overdue|\blate\b|aalasya|gaduvu daa?ti|ఆలస్య|గడువు దాటి/.test(s) // గడువు alone is just "deadline"
     ? "overdue"
     : /week|vaaram|వారం/.test(s)
       ? "week"
