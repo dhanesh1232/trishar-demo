@@ -83,7 +83,7 @@ To rebuild the list after changing the reply wording: `docker compose run --rm -
 | Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, autoplay refused, double tap) | `npm run test:browser` | 12/12 pass, [eval/browser.md](eval/browser.md) |
 | Eval: 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings | see below | App 15/15 and unseen 5/5; keyword rules alone 15/15 and unseen 0/5, [eval/results.md](eval/results.md) |
 | Hearing: speech-to-text settings on 60 clips (clean and noisy) | see below | auto-detect + plain transcription 60/60, chosen; both codemix settings 59/60, [eval/hearing.md](eval/hearing.md) |
-| Time to first sound | `npm run latency` (app running) | voice turns median 0.8 s; turns that need Claude median 2.1 s, [eval/latency.md](eval/latency.md) |
+| Time to first sound | `npm run latency` (app running) | voice turns median 0.7 s; turns that need Claude median 2.5 s, [eval/latency.md](eval/latency.md) |
 | Before and after audio | see below | [samples/README.md](samples/README.md) |
 
 Live scripts run inside the container, so the keys stay there:

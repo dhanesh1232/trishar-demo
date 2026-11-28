@@ -1,12 +1,12 @@
 # Hearing test
 
-Run 2026-11-28T07:26:29.011Z. Clips: 30 clean, 30 noisy. "clean" and "noisy" are Bulbul voices (pooja_te_conversation, tarun_te_narration) saying the 15 eval utterances, so they are cleaner than a phone in a shop; "real" are recordings in eval/audio/real. A clip passes when the app gets the intent, date, time and language right from what was heard.
+Run 2026-11-28T08:03:28.090Z. Clips: 30 clean, 30 noisy. "clean" and "noisy" are Bulbul voices (pooja_te_conversation, tarun_te_narration) saying the 15 eval utterances, so they are cleaner than a phone in a shop; "real" are recordings in eval/audio/real. A clip passes when the app gets the intent, date, time and language right from what was heard.
 
 | Setting | clean pass | noisy pass | English | Telugu + mixed | median STT time |
 |---|---|---|---|---|---|
-| auto + transcribe | 30/30 | 30/30 | 20/20 | 40/40 | 265 ms |
-| auto + codemix | 30/30 | 29/30 | 19/20 | 40/40 | 276 ms |
-| te-IN + codemix | 30/30 | 29/30 | 19/20 | 40/40 | 248 ms |
+| auto + transcribe | 30/30 | 30/30 | 20/20 | 40/40 | 253 ms |
+| auto + codemix | 30/30 | 29/30 | 19/20 | 40/40 | 248 ms |
+| te-IN + codemix | 30/30 | 29/30 | 19/20 | 40/40 | 251 ms |
 
 ## Misses
 
