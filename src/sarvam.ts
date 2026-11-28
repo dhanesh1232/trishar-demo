@@ -15,9 +15,9 @@ export const STT = { model: "saaras:v4", mode: "transcribe", language_code: "unk
 const STT_TIMEOUT_MS = 8000;
 
 // Settings from Sarvam's TTS best-practice guide (Nov 2026): pace 1.0 for conversation, the
-// highest rate streaming allows, MP3 so the browser plays it while it arrives. Numbers come
-// already written as words, so preprocessing stays off.
-export const TTS = { pace: 1.0, speech_sample_rate: 24000, output_audio_codec: "mp3" };
+// highest rate streaming allows, MP3 so the browser plays it while it arrives. Numbers, times
+// and dates are sent as digits for Sarvam to read (enable_preprocessing), as its guide advises.
+export const TTS = { pace: 1.0, speech_sample_rate: 24000, output_audio_codec: "mp3", enable_preprocessing: true };
 const TTS_FIRST_BYTE_MS = 5000;
 const TTS_TOTAL_MS = 30_000;
 

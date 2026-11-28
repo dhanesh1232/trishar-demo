@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { clock, fast, neutral, rules } from "../src/brain.ts";
 import { istDate, respond, type Customer, type Intent, type Reminder, type Session } from "../src/flow.ts";
-import { spokenDay, spokenTime } from "../src/words.ts";
+import { spokenWhen } from "../src/words.ts";
 
 const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
 // Saturday 28 Nov 2026, 11:00 India time.
@@ -20,15 +20,13 @@ test("India date rolls over at IST midnight, not UTC", () => {
   assert.equal(istDate(new Date("2026-11-28T18:31:00Z")), "2026-11-29");
 });
 
-test("times and dates are spoken as words", () => {
-  assert.equal(spokenTime(tomorrow10, "te"), "ఉదయం పది గంటలకు");
-  assert.equal(spokenTime(tomorrow10, "en"), "ten in the morning");
-  assert.equal(spokenTime(new Date("2026-11-29T11:00:00Z"), "te"), "సాయంత్రం నాలుగున్నరకు");
-  assert.equal(spokenTime(new Date("2026-11-29T10:35:00Z"), "en"), "four oh five in the afternoon");
-  assert.equal(spokenDay(tomorrow10, now, "te"), "రేపు");
-  assert.equal(spokenDay(new Date("2026-12-01T04:30:00Z"), now, "te"), "మంగళవారం, ఒకటో తేదీ");
-  assert.equal(spokenDay(new Date("2026-12-20T04:30:00Z"), now, "te"), "ఆదివారం, ఇరవయ్యో తేదీ");
-  assert.equal(spokenDay(new Date("2026-12-01T04:30:00Z"), now, "en"), "on Tuesday, the first");
+test("the voice gets the day and time with digits, for Sarvam to read", () => {
+  assert.equal(spokenWhen(tomorrow10, now, "te"), "రేపు ఉదయం 10 గంటలకు");
+  assert.equal(spokenWhen(tomorrow10, now, "en"), "tomorrow at 10 AM");
+  assert.equal(spokenWhen(new Date("2026-11-29T11:00:00Z"), now, "te"), "రేపు సాయంత్రం 4:30 కి");
+  assert.equal(spokenWhen(new Date("2026-11-29T10:35:00Z"), now, "en"), "tomorrow at 4:05 PM");
+  assert.equal(spokenWhen(new Date("2026-12-01T04:30:00Z"), now, "te"), "1 డిసెంబర్, మంగళవారం ఉదయం 10 గంటలకు");
+  assert.equal(spokenWhen(new Date("2026-12-01T04:30:00Z"), now, "en"), "on Tuesday, 1 December at 10 AM");
 });
 
 test("demo rules read English, Telugu and mixed speech", () => {
@@ -71,7 +69,6 @@ test("fast path answers only clear phrases; the rest goes to Claude", () => {
 });
 
 const ask = (intent: Intent["intent"], extra: Partial<Intent> = {}): Intent => ({ intent, date: null, time: null, lang: "en", ...extra });
-const hasDigit = /\d/;
 
 test("full flow: nothing is saved until the owner says yes", () => {
   const s: Session = {};
@@ -81,11 +78,11 @@ test("full flow: nothing is saved until the owner says yes", () => {
   const list = respond(ask("list_pending"), s, now, customers, save);
   assert.match(list.display, /Ramesh, Lakshmi, Venkatesh, Sunitha and Prasad/);
   assert.match(list.display, /5/);
-  assert.match(list.speech, /five/i);
+  assert.equal(list.speech, list.display, "no date in it: the voice reads the screen line");
 
   const readBack = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), s, now, customers, save);
   assert.match(readBack.display, /tomorrow \(Sun, 29 Nov\), 10:00 am/);
-  assert.match(readBack.speech, /tomorrow at ten in the morning/);
+  assert.match(readBack.speech, /tomorrow at 10 AM/);
   assert.equal(saved.length, 0);
 
   assert.match(respond(ask("unknown"), s, now, customers, save).display, /yes/);
@@ -99,16 +96,16 @@ test("full flow: nothing is saved until the owner says yes", () => {
   assert.equal(saved.length, 5, "saying yes twice saves once");
 });
 
-test("Telugu speech: Telugu script names, words for numbers, no digits", () => {
+test("Telugu speech: Telugu script names, and the time as Sarvam should read it", () => {
   for (let i = 0; i < 6; i++) {
     const s: Session = {};
     const read = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00", lang: "te" }), s, now, customers, () => {}, { rng: () => i / 6 });
     assert.match(read.speech, /రమేష్/);
-    assert.doesNotMatch(read.speech, /Ramesh|\d/);
-    assert.match(read.speech, /రేపు ఉదయం పది గంటలకు/);
+    assert.doesNotMatch(read.speech, /Ramesh/);
+    assert.match(read.speech, /రేపు ఉదయం 10 గంటలకు/);
     assert.match(read.display, /10:00/);
     const list = respond(ask("list_pending", { lang: "te" }), s, now, customers, () => {}, { rng: () => i / 6 });
-    assert.doesNotMatch(list.speech, hasDigit);
+    assert.doesNotMatch(list.speech, /Ramesh/);
   }
 });
 

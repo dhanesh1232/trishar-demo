@@ -9,6 +9,15 @@ services:
         required: false
     volumes:
       - store:/app/store
+    # Healthy only once warm (voices list, filler sounds, one Sarvam call answered), so
+    # `docker compose up --wait` returns when the first turn will be as quick as the rest.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
 
 volumes:
   store:

@@ -279,6 +279,31 @@ await check("Phone: follow-ups and reminders open as a bottom sheet; Escape clos
   }
 });
 
+await check("Starting up: the page says Getting ready and its buttons wait until the server is warm", async () => {
+  fake.mode.tts = "hang"; // warm-up waits out the 5 s TTS timeout
+  const calls = fake.calls.tts;
+  const slow = await startApp(fake.url, {}, false);
+  while (fake.calls.tts < calls + 7) await new Promise((r) => setTimeout(r, 20)); // all 7 warm-up calls are hanging
+  reset();
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+    await page.goto(slow.url);
+    await page.waitForFunction(() => document.getElementById("state")!.textContent!.startsWith("Getting ready"));
+    must(await page.locator("#send").isDisabled(), "send works before ready");
+    must(await page.locator("[data-say] >> nth=0").isDisabled(), "prompt works before ready");
+    must(await page.locator("#mic").isHidden(), "mic shown before ready");
+    const t0 = Date.now();
+    await page.waitForFunction(() => !document.getElementById("mic")!.hidden, null, { timeout: 12_000 });
+    must(!(await page.locator("#state").textContent())!.startsWith("Getting ready"), "still says Getting ready");
+    must(!(await page.locator("[data-say] >> nth=0").isDisabled()), "prompt still waiting");
+    return `"Getting ready…" with buttons waiting, then ready ${((Date.now() - t0) / 1000).toFixed(1)} s later`;
+  } finally {
+    await browser.close();
+    await slow.stop();
+  }
+});
+
 await check("Keys never reach the browser (page, scripts, every response)", async () => {
   const { browser, page, seen } = await open();
   try {

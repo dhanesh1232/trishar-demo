@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { askClaude, claudeOn, rules, understand } from "../src/brain.ts";
 import { istDate, respond, type Customer, type Intent, type Session } from "../src/flow.ts";
-import { spokenTime } from "../src/words.ts";
+import { spokenWhen } from "../src/words.ts";
 import { checkIntent, load, type Utterance } from "./check.ts";
 // The 15 are the headline. The 5 unseen phrasings were written after the rules, to show
 // what happens to words the rules do not know.
@@ -23,13 +23,12 @@ function checkReply(u: Utterance, got: Intent): string[] {
   if (u.awaiting) respond({ intent: "set_reminder", date: istDate(now, 1), time: "10:00", lang: got.lang }, s, now, customers, save);
   const r = respond(got, s, now, customers, save);
   const names = due.map((c) => (got.lang === "te" ? c.name_te : c.name));
-  if (/\d/.test(r.speech)) bad.push("digits in speech");
   if (got.lang === "te" && /Ramesh|Lakshmi|Prasad/.test(r.speech)) bad.push("English names in Telugu speech");
   if (got.intent === "list_pending" && !names.every((n) => r.speech.includes(n))) bad.push("names missing");
   if (got.intent === "set_reminder" && u.expect.time) {
     const at = new Date(`${istDate(now, u.expect.day ?? 1)}T${u.expect.time}:00+05:30`);
     if (!names.every((n) => r.speech.includes(n))) bad.push("names missing");
-    if (!r.speech.includes(spokenTime(at, got.lang))) bad.push("time not spoken as words");
+    if (!r.speech.includes(spokenWhen(at, now, got.lang))) bad.push("day and time missing from speech");
     if (!/\d{1,2}:\d{2}/.test(r.display)) bad.push("no clock time on screen");
   }
   if (got.intent === "confirm" && u.awaiting && (!r.display.startsWith("Done") || saved !== 5)) bad.push("not saved / no Done");
@@ -64,7 +63,7 @@ const results: [string, Row[]][] = [];
 for (const [name, read] of paths) results.push([name, await run(name, read)]);
 
 const p50 = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
-let md = `# Eval results\n\nRun ${now.toISOString()} on 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings written after the rules. A row passes when the intent, date, time and language are right **and** the reply follows the speech rules (no digits, Telugu names in Telugu script, time spoken as words, saved only after yes).\n\n`;
+let md = `# Eval results\n\nRun ${now.toISOString()} on 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings written after the rules. A row passes when the intent, date, time and language are right **and** the reply follows the speech rules (Telugu names in Telugu script, the day and time in the spoken line, saved only after yes).\n\n`;
 md += `| Path | Pass (15) | Telugu | English | Mixed | Unseen | p50 time |\n|---|---|---|---|---|---|---|\n`;
 for (const [name, rows] of results) {
   const by = (k: string) => `${rows.filter((r) => r.kind === k && r.ok).length}/5`;

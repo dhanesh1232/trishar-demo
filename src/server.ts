@@ -68,16 +68,22 @@ function visitor(c: Context): string {
   return forwarded && PRIVATE.test(ip) ? forwarded : ip;
 }
 
-type Status = 400 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502;
+type Status = 400 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
 const fail = (c: Context, status: Status, error: string, code: string) => c.json({ success: false, error, code }, status);
 
 const app = new Hono();
 
 // Which services are on, as booleans only, so the page can say what is missing.
+let ready = false; // set by warmUp() once the first turn will be as quick as the rest
+
+// For Docker's healthcheck: 200 once ready, 503 while warming up.
+app.get("/api/health", (c) => c.json({ ready }, ready ? 200 : 503));
+
 app.get("/api/status", (c) => {
   const capped = limits.capped();
   return c.json({
     success: true, voice: voiceOn && !capped, claude: claudeOn && !capped, capped, voiceMissing: !voiceOn, claudeMissing: !claudeOn,
+    ready,
     voiceName: `${voice.model}/${voice.speaker}`,
     // Filler sounds to fetch ahead, so one plays without a network trip while Claude thinks.
     fillers: voiceOn && claudeOn && !capped ? (["te", "en"] as const).flatMap((l) => FILLERS[l].map((_, i) => `/api/filler/${l}/${i}`)) : [],
@@ -113,6 +119,7 @@ app.post(
   async (c) => {
     const sid = c.req.header("x-session") ?? "";
     if (!/^[0-9a-f]{32}$/.test(sid)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+    if (!ready) return fail(c, 503, "Trishar is getting ready. Try again in a few seconds.", "NOT_READY");
     if (busy.has(sid)) return fail(c, 409, "Still working on your last message.", "BUSY");
     const refused = limits.take(visitor(c));
     if (refused) {
@@ -356,10 +363,25 @@ serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
   if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");
   console.log(`understanding: ${claudeOn ? "Claude, with quick rules for clear phrases" : "quick rules, ANTHROPIC_API_KEY missing"}`);
-  // Make the filler sounds now, so the first one plays at once.
-  if (voiceOn && claudeOn) {
-    for (const lang of ["te", "en"] as const) {
-      FILLERS[lang].forEach((t, i) => cachedTts(fillerFile(lang, i), t, lang, voice).catch(() => console.error("filler: not made")));
-    }
-  }
+  void warmUp();
 });
+
+// Ready means the first turn is as quick as the rest: the voices list is loaded, the filler
+// sounds are made, and one call to Sarvam has answered (DNS, TLS and its warm path).
+// A failed warm-up is logged and the app still opens: voice may then be slow or fail, and
+// every turn says so, which beats a page stuck on "Getting ready".
+async function warmUp() {
+  const t0 = Date.now();
+  if (voiceOn && !limits.capped()) {
+    const fillers = claudeOn ? (["te", "en"] as const).flatMap((lang) => FILLERS[lang].map((t, i) => cachedTts(fillerFile(lang, i), t, lang, voice))) : [];
+    const probe = synthesize("నమస్తే", "te").then(async ({ res, stop }) => {
+      await res.arrayBuffer();
+      stop();
+    });
+    limits.spend(cost.tts(6, voice.model));
+    const failed = (await Promise.allSettled([...fillers, probe])).filter((r) => r.status === "rejected").length;
+    if (failed) console.error(`warm-up: ${failed} of ${fillers.length + 1} voice calls failed`);
+  }
+  ready = true;
+  console.log(`ready in ${Date.now() - t0} ms${manifest ? "" : " (no /voices list)"}`);
+}

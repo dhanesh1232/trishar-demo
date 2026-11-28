@@ -367,6 +367,8 @@
         const timer = el("span", "timer", "0:00");
         timer.setAttribute("aria-hidden", "true");
         state.replaceChildren(label("Listening…"), wave, timer, el("span", "", "Tap to stop"));
+      } else if (kind === "starting") {
+        state.replaceChildren(label("Getting ready…"), deco("dots", 3));
       } else if (kind === "thinking") {
         state.replaceChildren(label("Thinking…"), deco("dots", 3));
       } else if (kind === "speaking") {
@@ -746,11 +748,27 @@
 
     document.querySelectorAll("#empty [data-say]").forEach((b) => (b.onclick = () => turn(b.dataset.say)));
 
+    // Until the server has warmed up, the page says so and its buttons wait.
+    async function whenReady() {
+      for (let i = 0; i < 90; i++) {
+        try {
+          const s = await api("/api/status");
+          if (s.ready) return s;
+        } catch {
+          // the server may still be starting
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      throw new Error("Trishar didn't finish starting. Reload the page in a moment.");
+    }
+
     (async () => {
+      setBusy(true);
+      setState("starting");
       loadPending();
       loadReminders();
       try {
-        const s = await api("/api/status");
+        const s = await whenReady();
         const banners = [];
         if (s.capped) banners.push("Today's spend limit is reached: text-only demo mode until midnight.");
         if (s.claudeMissing) banners.push("Demo mode: ANTHROPIC_API_KEY missing, so replies use quick rules. Add it to .env.");
@@ -758,9 +776,11 @@
         $("banners").replaceChildren(...banners.map((t) => el("p", "banner", t)));
         mic.hidden = !s.voice || !window.MediaRecorder;
         document.body.classList.toggle("voice-off", mic.hidden);
+        setBusy(false);
         setState("");
         preload(s.fillers ?? []);
       } catch (err) {
+        setState("");
         const e = bubble("err", err.message);
         button(e, "Reload", () => location.reload());
       }

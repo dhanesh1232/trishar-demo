@@ -237,6 +237,29 @@ test("logs hold no customer names, no transcripts and no keys", () => {
   assert.match(logs, /stt: timed out/, "errors are logged as codes");
 });
 
+test("not ready until warm-up is done: health 503 and turns refused, then both open", async () => {
+  fake.mode.tts = "hang"; // warm-up waits out the 5 s TTS timeout
+  const calls = fake.calls.tts;
+  const slow = await startApp(fake.url, {}, false);
+  while (fake.calls.tts < calls + 7) await new Promise((r) => setTimeout(r, 20)); // all 7 warm-up calls are hanging
+  reset(); // later calls answer; the hung ones still time out
+  try {
+    const health = await fetch(`${slow.url}/api/health`);
+    assert.equal(health.status, 503);
+    assert.equal((await (await fetch(`${slow.url}/api/status`)).json()).ready, false);
+    const early = await say(slow.url, sid(), "yes");
+    assert.equal(early.status, 503);
+    assert.equal((await early.json()).code, "NOT_READY");
+    let ms = 0;
+    while (!(await fetch(`${slow.url}/api/health`)).ok && ms < 10_000) (await new Promise((r) => setTimeout(r, 200)), (ms += 200));
+    assert.ok(ms < 10_000, "never became ready");
+    assert.equal((await say(slow.url, sid(), "yes")).status, 200);
+    assert.match(slow.logs(), /warm-up: 7 of 7 voice calls failed/);
+  } finally {
+    await slow.stop();
+  }
+});
+
 test("rate limit per visitor: the next turn past the limit gets 429", async () => {
   const limited = await startApp(fake.url, { TURNS_PER_MINUTE: "3" });
   try {
