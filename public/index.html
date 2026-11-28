@@ -223,6 +223,30 @@
       setState("");
     }
 
+    // Filler sounds kept in memory (URL -> blob URL), fetched once at load.
+    const fillers = new Map();
+    function preload(urls) {
+      for (const url of urls) {
+        fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => b && fillers.set(url, URL.createObjectURL(b))).catch(() => {});
+      }
+    }
+
+    // A short "హా…" while Claude thinks. Resolves when it ends or fails, and never after 2 s.
+    function filler(url) {
+      return new Promise((done) => {
+        const finish = () => {
+          clearTimeout(timer);
+          player.onended = player.onerror = null;
+          done();
+        };
+        const timer = setTimeout(finish, 2000);
+        player.onplaying = null;
+        player.onended = player.onerror = finish;
+        player.src = fillers.get(url) ?? url;
+        player.play().catch(finish);
+      });
+    }
+
     function speak(id, where) {
       player.src = `/api/speech/${id}`;
       player.onplaying = () => setState("Speaking…", ["Stop", stopSpeaking]);
@@ -240,12 +264,29 @@
       });
     }
 
-    async function api(path, init = {}) {
+    // A turn that needs Claude answers in two lines (NDJSON): a first line at once, then the reply.
+    async function lines(res, onFirst) {
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let buf = "", last = { success: false, error: "The reply was cut off. Tap Retry." };
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        buf += dec.decode(r.value, { stream: true });
+        for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
+          const line = JSON.parse(buf.slice(0, i));
+          if (line.thinking) onFirst?.(line);
+          else last = line;
+        }
+      }
+      return last;
+    }
+
+    async function api(path, init = {}, onFirst) {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), TURN_TIMEOUT_MS);
       try {
         const res = await fetch(path, { ...init, signal: ctl.signal });
-        const body = await res.json().catch(() => ({ success: false, error: `Server error (${res.status}). Tap Retry.` }));
+        const body = (res.headers.get("content-type") ?? "").includes("ndjson")
+          ? await lines(res, onFirst)
+          : await res.json().catch(() => ({ success: false, error: `Server error (${res.status}). Tap Retry.` }));
         if (!body.success) throw Object.assign(new Error(body.error || `Server error (${res.status}).`), { code: body.code });
         return body;
       } catch (err) {
@@ -275,12 +316,18 @@
           init.body = new FormData();
           init.body.append("audio", said, "turn");
         }
-        const r = await api("/api/turn", init);
-        if (r.voiced) {
+        const heard = (r) => {
+          if (!r.voiced) return;
           const small = document.createElement("small");
           small.textContent = "Heard as:";
           mine.replaceChildren(small, r.heard);
-        }
+        };
+        let fillerDone = Promise.resolve();
+        const r = await api("/api/turn", init, (first) => {
+          heard(first);
+          if (first.filler) fillerDone = filler(first.filler);
+        });
+        heard(r);
         wait.className = "bot";
         wait.textContent = r.display;
         wait.lang = r.lang;
@@ -289,6 +336,7 @@
         setChips(r.awaitingConfirm);
         if (r.saved) loadReminders();
         setState("");
+        await fillerDone; // the spoken reply waits for the "హా…" to finish
         if (r.speechId) speak(r.speechId, wait);
       } catch (err) {
         if (!isText && mine.textContent === "🎤 …") mine.textContent = "🎤";
@@ -414,6 +462,7 @@
         if (s.voiceMissing) banners.push("Voice off: SARVAM_API_KEY missing. Type instead.");
         $("banners").replaceChildren(...banners.map((t) => Object.assign(document.createElement("p"), { className: "banner", textContent: t })));
         mic.hidden = !s.voice || !window.MediaRecorder;
+        preload(s.fillers ?? []);
       } catch (err) {
         const e = bubble("err", err.message);
         button(e, "Reload", () => location.reload());

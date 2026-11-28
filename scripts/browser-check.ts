@@ -48,6 +48,9 @@ async function open(args: string[] = [], mic = true, init?: () => void): Promise
   await page.evaluate(() => {
     (window as any).states = [];
     new MutationObserver(() => (window as any).states.push(document.getElementById("state")!.textContent)).observe(document.getElementById("state")!, { childList: true, subtree: true, characterData: true });
+    // And each sound that starts playing, with when.
+    (window as any).played = [];
+    document.getElementById("player")!.addEventListener("playing", (e) => (window as any).played.push({ src: (e.target as HTMLAudioElement).src, at: Date.now() }));
   });
   return { browser, page, seen };
 }
@@ -55,6 +58,8 @@ const idle = (page: Page, ms = 25_000) => page.waitForFunction(() => !document.q
 const last = (page: Page, sel: string) => page.locator(sel).last().textContent();
 // Tap the mic and wait until it is really listening (the mic permission check is async).
 const talk = async (page: Page) => (await page.click("#mic"), await page.waitForSelector("#mic[aria-pressed=true]"));
+// Fillers play from memory (blob: URLs, fetched at load) or, before that, from /api/filler.
+const isFiller = (src: string) => src.startsWith("blob:") || src.includes("/api/filler/");
 const alive = async (page: Page) => !(await page.locator("#send").isDisabled()) && !(await page.locator("#text").isDisabled());
 
 async function check(name: string, fn: () => Promise<string>) {
@@ -118,7 +123,9 @@ for (const [name, file] of [["Speech: stops by itself, shows Heard as, answers",
       await page.waitForFunction(() => (window as any).states.some((s: string) => s.startsWith("Speaking")), null, { timeout: 5000 });
       const states = [...new Set((await page.evaluate(() => (window as any).states)) as string[])].filter(Boolean).map((s) => s.split("…")[0]);
       must(states.includes("Listening") && states.includes("Thinking") && states.includes("Speaking"), `states: ${states}`);
-      return `stopped and answered in ${((Date.now() - t0) / 1000).toFixed(1)} s; states ${states.join(" > ")}`;
+      const played = (await page.evaluate(() => (window as any).played)) as { src: string }[];
+      must(!played.some((p) => isFiller(p.src)), "a keyword phrase played a filler");
+      return `stopped and answered in ${((Date.now() - t0) / 1000).toFixed(1)} s; states ${states.join(" > ")}; no filler`;
     } finally {
       await browser.close();
     }
@@ -160,19 +167,24 @@ await check("Speech-to-text fails: message + Retry, then Retry works", async () 
   }
 });
 
-await check("Claude hangs: quick rules answer within the timeout, with a notice", async () => {
+await check("Claude hangs: a filler plays within 0.5 s, then the quick rules answer with a notice", async () => {
   const { browser, page } = await open();
   try {
     fake.mode.claude = "hang";
-    const t0 = Date.now();
     await page.fill("#text", "set a reminder for them");
+    const t0 = Date.now();
     await page.press("#text", "Enter");
     await idle(page);
     const s = (Date.now() - t0) / 1000;
     const note = await last(page, "#log .note");
     must(/timed out/.test(note ?? ""), `note: ${note}`);
     must(await alive(page), "buttons dead");
-    return `answered in ${s.toFixed(1)} s; "${note}"`;
+    const played = (await page.evaluate(() => (window as any).played)) as { src: string; at: number }[];
+    const fill = played.find((p) => isFiller(p.src));
+    must(fill, "no filler played");
+    const fillMs = fill!.at - t0;
+    must(fillMs < 500, `filler started after ${fillMs} ms`);
+    return `filler started ${fillMs} ms after sending; answered in ${s.toFixed(1)} s; "${note}"`;
   } finally {
     await browser.close();
   }

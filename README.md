@@ -59,14 +59,14 @@ To rebuild the list after changing the reply wording: `docker compose run --rm -
 - **Two lines per reply.** The screen shows digits and dates ("రేపు (29 నవం, ఆది) ఉదయం 10:00"). The voice gets a speech line: Telugu words in Telugu script, English words in English, names in Telugu script for Telugu, and numbers, times and dates as words ("రేపు ఉదయం పది గంటలకు"). Each reply has two or three wordings, and the same one never plays twice in a row.
 - **Listening.** The mic stops after 0.9 s of quiet once you have spoken. With no speech in 6 s it sends nothing and says so. It never records past 15 s. Loudness is judged against the room's own level, so background noise alone does not count as speech.
 - **States.** One line under the chat says Listening, Thinking or Speaking (with Stop). Talking over Trishar interrupts it.
-- **Speed.** Clear phrases (yes, no, the pending question, a reminder with a day and time) are read by keyword rules at once. Anything else goes to Claude Haiku 5.5, with a 4.5 s limit; past it the rules answer and the screen says so. The voice reply streams, so it starts before it is fully made.
+- **Speed.** Clear phrases (yes, no, the pending question, a reminder with a day and time) are read by keyword rules at once. Anything else goes to Claude Haiku 5.5, with a 4.5 s limit; past it the rules answer and the screen says so. While Claude thinks, a short filler plays at once ("హా…", "ఒక్క నిమిషం…", "Hmm…"; never the same twice in a row), held in the page's memory from load. Keyword-rule phrases never get a filler. The voice reply streams, so it starts before it is fully made.
 - **Failures.** Every error says what to do next and has a Retry button. The text box always works. Speech-to-text times out after 8 s, the voice after 5 s without sound. If a reply cannot play aloud, its text is on screen with "Try voice again"; if a phone blocks autoplay, a "▶ Play reply" button appears.
 - **Limits.** 10 turns a minute and 200 a day per visitor. A daily spend cap (₹200 by default, set by the founder) counts an estimate of Sarvam and Claude spend that errs high; past it the app keeps working in text-only demo mode until midnight IST.
 - **Logs** hold short error codes only: no transcripts, customer names, audio or keys.
 
 ## Files
 
-- `src/server.ts`: Hono server for the pages and the API (`/api/turn`, `/api/speech/:id`, `/api/status`, `/api/reminders`, `/api/voice-sample`).
+- `src/server.ts`: Hono server for the pages and the API (`/api/turn`, `/api/speech/:id`, `/api/filler/:lang/:i`, `/api/status`, `/api/reminders`, `/api/voice-sample`). Filler sounds are made at start in the voice in use and kept in `store/`.
 - `src/flow.ts`: the conversation, and every reply as a screen line and a speech line. Reminders are saved only after a yes.
 - `src/words.ts`: numbers, times and dates as spoken Telugu and English.
 - `src/brain.ts`: keyword rules for clear phrases, Claude for the rest.
@@ -79,11 +79,11 @@ To rebuild the list after changing the reply wording: `docker compose run --rm -
 
 | Check | Command | Latest result |
 |---|---|---|
-| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 22/22 pass |
-| Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, autoplay refused, double tap) | `npm run test:browser` | 12/12 pass, [eval/browser.md](eval/browser.md) |
+| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 23/23 pass |
+| Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, Claude hang with filler, autoplay refused, double tap) | `npm run test:browser` | 12/12 pass; filler started 104 to 235 ms after sending, [eval/browser.md](eval/browser.md) |
 | Eval: 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings | see below | App 15/15 and unseen 5/5; keyword rules alone 15/15 and unseen 0/5, [eval/results.md](eval/results.md) |
 | Hearing: speech-to-text settings on 60 clips (clean and noisy) | see below | auto-detect + plain transcription 60/60, chosen; both codemix settings 59/60, [eval/hearing.md](eval/hearing.md) |
-| Time to first sound | `npm run latency` (app running) | voice turns median 0.7 s; turns that need Claude median 2.5 s, [eval/latency.md](eval/latency.md) |
+| Time to first sound | `npm run latency` (app running) | voice turns: reply sound at a median 0.9 s. Turns that need Claude: filler line at a median 55 ms, reply sound at a median 1.7 s, [eval/latency.md](eval/latency.md) |
 | Before and after audio | see below | [samples/README.md](samples/README.md) |
 
 Live scripts run inside the container, so the keys stay there:
