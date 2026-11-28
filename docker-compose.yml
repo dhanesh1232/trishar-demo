@@ -1,0 +1,14 @@
+services:
+  trishar:
+    build: .
+    ports:
+      - "3000:3000"
+    # Optional: without .env the app starts in demo mode and says which keys are missing.
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - store:/app/store
+
+volumes:
+  store:
