@@ -1,0 +1,277 @@
+{
+  "generated": "2026-11-28T07:10:55.888Z",
+  "settings": {
+    "pace": 1,
+    "speech_sample_rate": 24000,
+    "output_audio_codec": "mp3"
+  },
+  "testLine": "నమస్తే అండి, మీ సరుకులు రేపు సాయంత్రం సిద్ధంగా ఉంటాయి. దయచేసి షాప్ కి రండి.",
+  "replies": [
+    {
+      "id": "list-te",
+      "label": "Pending list (Tenglish)",
+      "lang": "te",
+      "text": "ఐదుగురు customers కి follow-up pending ఉంది. రమేష్, లక్ష్మి, వెంకటేష్, సునీత, ప్రసాద్."
+    },
+    {
+      "id": "readback-te",
+      "label": "Read-back (Tenglish)",
+      "lang": "te",
+      "text": "సరే. రమేష్, లక్ష్మి, వెంకటేష్, సునీత, ప్రసాద్ కి, రేపు ఉదయం పది గంటలకు reminder పెడతాను. పెట్టనా?"
+    },
+    {
+      "id": "readback-en",
+      "label": "Read-back (English)",
+      "lang": "en",
+      "text": "Okay. A reminder for Ramesh, Lakshmi, Venkatesh, Sunitha and Prasad, tomorrow at ten in the morning. Shall I save it?"
+    }
+  ],
+  "voices": [
+    {
+      "model": "bulbul:v4-flash",
+      "speaker": "kavitha_te_conversation",
+      "value": "bulbul:v4-flash/kavitha_te_conversation",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v4-flash",
+      "speaker": "kavitha_te_narration",
+      "value": "bulbul:v4-flash/kavitha_te_narration",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v4-flash",
+      "speaker": "pooja_te_conversation",
+      "value": "bulbul:v4-flash/pooja_te_conversation",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v4-flash",
+      "speaker": "tarun_te_narration",
+      "value": "bulbul:v4-flash/tarun_te_narration",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "aayan",
+      "value": "bulbul:v3/aayan",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "aditya",
+      "value": "bulbul:v3/aditya",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "advait",
+      "value": "bulbul:v3/advait",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "amit",
+      "value": "bulbul:v3/amit",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "anand",
+      "value": "bulbul:v3/anand",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "ashutosh",
+      "value": "bulbul:v3/ashutosh",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "dev",
+      "value": "bulbul:v3/dev",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "gokul",
+      "value": "bulbul:v3/gokul",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "ishita",
+      "value": "bulbul:v3/ishita",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "kabir",
+      "value": "bulbul:v3/kabir",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "kavitha",
+      "value": "bulbul:v3/kavitha",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "kavya",
+      "value": "bulbul:v3/kavya",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "manan",
+      "value": "bulbul:v3/manan",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "mani",
+      "value": "bulbul:v3/mani",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "mohit",
+      "value": "bulbul:v3/mohit",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "neha",
+      "value": "bulbul:v3/neha",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "pooja",
+      "value": "bulbul:v3/pooja",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "priya",
+      "value": "bulbul:v3/priya",
+      "roundTrip": 0.97
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "rahul",
+      "value": "bulbul:v3/rahul",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "ratan",
+      "value": "bulbul:v3/ratan",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "rehan",
+      "value": "bulbul:v3/rehan",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "ritu",
+      "value": "bulbul:v3/ritu",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "rohan",
+      "value": "bulbul:v3/rohan",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "roopa",
+      "value": "bulbul:v3/roopa",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "rupali",
+      "value": "bulbul:v3/rupali",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "shreya",
+      "value": "bulbul:v3/shreya",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "shruti",
+      "value": "bulbul:v3/shruti",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "shubh",
+      "value": "bulbul:v3/shubh",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "simran",
+      "value": "bulbul:v3/simran",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "soham",
+      "value": "bulbul:v3/soham",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "suhani",
+      "value": "bulbul:v3/suhani",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "sumit",
+      "value": "bulbul:v3/sumit",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "sunny",
+      "value": "bulbul:v3/sunny",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "tanya",
+      "value": "bulbul:v3/tanya",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "tarun",
+      "value": "bulbul:v3/tarun",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "varun",
+      "value": "bulbul:v3/varun",
+      "roundTrip": 1
+    },
+    {
+      "model": "bulbul:v3",
+      "speaker": "vijay",
+      "value": "bulbul:v3/vijay",
+      "roundTrip": 1
+    }
+  ]
+}

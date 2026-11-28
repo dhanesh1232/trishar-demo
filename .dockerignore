@@ -1,0 +1,9 @@
+node_modules
+.env
+store
+.git
+.claude
+test
+scripts
+eval
+samples

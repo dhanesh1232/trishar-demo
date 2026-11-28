@@ -1,0 +1,17 @@
+[
+  { "id": "te1", "kind": "Telugu", "text": "పెండింగ్ ఫాలో అప్స్ ఎవరికి ఉన్నాయి?", "expect": { "intent": "list_pending", "lang": "te" } },
+  { "id": "te2", "kind": "Telugu", "text": "రేపు ఉదయం పది గంటలకు వాళ్ళకి రిమైండర్ పెట్టు", "expect": { "intent": "set_reminder", "day": 1, "time": "10:00", "lang": "te" } },
+  { "id": "te3", "kind": "Telugu", "text": "అవును, పెట్టు", "awaiting": true, "expect": { "intent": "confirm", "lang": "te" } },
+  { "id": "te4", "kind": "Telugu", "text": "వద్దు, ఆపు", "awaiting": true, "expect": { "intent": "cancel", "lang": "te" } },
+  { "id": "te5", "kind": "Telugu", "text": "ఎల్లుండి సాయంత్రం నాలుగున్నరకు గుర్తు చేయి", "expect": { "intent": "set_reminder", "day": 2, "time": "16:30", "lang": "te" } },
+  { "id": "en1", "kind": "English", "text": "Which customer has pending follow-ups?", "expect": { "intent": "list_pending", "lang": "en" } },
+  { "id": "en2", "kind": "English", "text": "Set reminder for them tomorrow at 10 am", "expect": { "intent": "set_reminder", "day": 1, "time": "10:00", "lang": "en" } },
+  { "id": "en3", "kind": "English", "text": "Yes, go ahead", "awaiting": true, "expect": { "intent": "confirm", "lang": "en" } },
+  { "id": "en4", "kind": "English", "text": "No, don't save it", "awaiting": true, "expect": { "intent": "cancel", "lang": "en" } },
+  { "id": "en5", "kind": "English", "text": "Remind me about them the day after tomorrow at 6 in the evening", "expect": { "intent": "set_reminder", "day": 2, "time": "18:00", "lang": "en" } },
+  { "id": "mx1", "kind": "Mixed", "text": "Pending follow-ups evariki unnayi?", "say": "Pending follow-ups ఎవరికి ఉన్నాయి?", "expect": { "intent": "list_pending", "lang": "te" } },
+  { "id": "mx2", "kind": "Mixed", "text": "Repu morning 10 ki reminder pettu", "say": "రేపు morning పది కి reminder పెట్టు", "expect": { "intent": "set_reminder", "day": 1, "time": "10:00", "lang": "te" } },
+  { "id": "mx3", "kind": "Mixed", "text": "Sare, save cheyyi", "say": "సరే, save చెయ్యి", "awaiting": true, "expect": { "intent": "confirm", "lang": "te" } },
+  { "id": "mx4", "kind": "Mixed", "text": "Vaddu, cancel cheyyi", "say": "వద్దు, cancel చెయ్యి", "awaiting": true, "expect": { "intent": "cancel", "lang": "te" } },
+  { "id": "mx5", "kind": "Mixed", "text": "Valla andariki repu sayantram 5 gantalaki remind cheyyi", "say": "వాళ్ళందరికీ రేపు సాయంత్రం ఐదు గంటలకు remind చెయ్యి", "expect": { "intent": "set_reminder", "day": 1, "time": "17:00", "lang": "te" } }
+]

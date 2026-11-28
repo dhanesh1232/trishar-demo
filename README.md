@@ -1,0 +1,113 @@
+# Trishar
+
+A voice assistant demo for small Indian shop owners. It has one flow: ask which customers have pending follow-ups, set a reminder for them, confirm, done. The owner can speak Telugu, English, or a mix of both.
+
+## Quick start
+
+1. Install Docker with Compose v2.24 or newer. Check with `docker compose version`.
+2. Optional: add API keys (see below). Without them the app starts in demo mode.
+3. Run `docker compose up --build`.
+4. Open http://localhost:3000. The voice picker is at http://localhost:3000/voices.
+
+To stop, press Ctrl+C or run `docker compose down`.
+
+## Settings (.env)
+
+Create a file named `.env` next to `docker-compose.yml`. Only the two keys matter for a first run:
+
+```
+SARVAM_API_KEY=your-sarvam-key
+ANTHROPIC_API_KEY=your-anthropic-key
+# Optional:
+TTS_VOICE=bulbul:v4-flash/kavitha_te_conversation
+DAILY_SPEND_CAP_INR=200
+TURNS_PER_MINUTE=10
+```
+
+Then restart with `docker compose up -d --force-recreate`.
+
+- Get a Sarvam key at https://dashboard.sarvam.ai and an Anthropic key at https://console.anthropic.com.
+- Keys belong only in `.env`. It is in `.gitignore`. Never commit it and never put keys in code. The browser never sees a key; tests check the page, its script and every API response.
+- Either key can be left out. The app shows a banner for each missing key.
+
+| Keys set | What happens |
+|---|---|
+| None | Demo mode. Type or tap the quick replies; keyword rules answer. |
+| Sarvam only | Voice works (microphone and spoken replies); keyword rules understand. |
+| Anthropic only | Claude understands typed text; no voice. |
+| Both | The full flow by voice. |
+
+## Picking the voice
+
+Open `/voices`. Each Telugu-capable Sarvam voice (4 Bulbul v4 Flash Telugu voices, 37 Bulbul v3 speakers) says the same three replies the app uses. Nothing is pre-picked. A sample is made on its first play (about 2 seconds, roughly ₹0.30) and kept, so later plays are free; all 123 samples together cost about ₹45. Copy the voice's `TTS_VOICE=` line into `.env` and restart.
+
+To rebuild the list after changing the reply wording: `docker compose run --rm -v ./scripts:/app/scripts -v ./public:/app/public trishar node scripts/voices.ts` (about ₹8).
+
+## The demo flow
+
+1. Tap the microphone and ask "Which customer has pending follow-ups?" or "Pending follow-ups evariki unnayi?". It stops listening by itself when you pause.
+2. Trishar answers by voice and text with the 5 customers (out of 20 samples) who have a pending follow-up. Your words show under "Heard as".
+3. Say "Set reminder for them tomorrow at 10 am" or "రేపు ఉదయం 10 కి reminder పెట్టు".
+4. Trishar reads back the names, day and time and asks you to confirm. Nothing is saved yet.
+5. Say "yes" (or avunu, sare, ok) or tap **Yes, save**. Say "no" to cancel.
+6. Trishar saves the reminders and says "Done." They appear under **Saved reminders**.
+
+"Tomorrow" and all times use India time (IST).
+
+## How it behaves
+
+- **Two lines per reply.** The screen shows digits and dates ("రేపు (29 నవం, ఆది) ఉదయం 10:00"). The voice gets a speech line: Telugu words in Telugu script, English words in English, names in Telugu script for Telugu, and numbers, times and dates as words ("రేపు ఉదయం పది గంటలకు"). Each reply has two or three wordings, and the same one never plays twice in a row.
+- **Listening.** The mic stops after 0.9 s of quiet once you have spoken. With no speech in 6 s it sends nothing and says so. It never records past 15 s. Loudness is judged against the room's own level, so background noise alone does not count as speech.
+- **States.** One line under the chat says Listening, Thinking or Speaking (with Stop). Talking over Trishar interrupts it.
+- **Speed.** Clear phrases (yes, no, the pending question, a reminder with a day and time) are read by keyword rules at once. Anything else goes to Claude Haiku 5.5, with a 4.5 s limit; past it the rules answer and the screen says so. The voice reply streams, so it starts before it is fully made.
+- **Failures.** Every error says what to do next and has a Retry button. The text box always works. Speech-to-text times out after 8 s, the voice after 5 s without sound. If a reply cannot play aloud, its text is on screen with "Try voice again"; if a phone blocks autoplay, a "▶ Play reply" button appears.
+- **Limits.** 10 turns a minute and 200 a day per visitor. A daily spend cap (₹200 by default, set by the founder) counts an estimate of Sarvam and Claude spend that errs high; past it the app keeps working in text-only demo mode until midnight IST.
+- **Logs** hold short error codes only: no transcripts, customer names, audio or keys.
+
+## Files
+
+- `src/server.ts`: Hono server for the pages and the API (`/api/turn`, `/api/speech/:id`, `/api/status`, `/api/reminders`, `/api/voice-sample`).
+- `src/flow.ts`: the conversation, and every reply as a screen line and a speech line. Reminders are saved only after a yes.
+- `src/words.ts`: numbers, times and dates as spoken Telugu and English.
+- `src/brain.ts`: keyword rules for clear phrases, Claude for the rest.
+- `src/sarvam.ts`: Sarvam speech. Saaras v4 speech-to-text (auto-detect, plain transcription) and Bulbul text-to-speech (MP3, 24 kHz, pace 1.0).
+- `src/limits.ts`: per-visitor rate limit and the daily spend cap.
+- `public/index.html`, `public/voices.html`: the two pages.
+- `data/customers.json`: 20 made-up customers. Reminders and the spend total live in `store/` on the Docker volume `store`; `docker compose down -v` clears them.
+
+## Proof
+
+| Check | Command | Latest result |
+|---|---|---|
+| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 22/22 pass |
+| Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, autoplay refused, double tap) | `npm run test:browser` | 12/12 pass, [eval/browser.md](eval/browser.md) |
+| Eval: 15 utterances (5 Telugu, 5 English, 5 mixed) plus 5 unseen phrasings | see below | App 15/15 and unseen 5/5; keyword rules alone 15/15 and unseen 0/5, [eval/results.md](eval/results.md) |
+| Hearing: speech-to-text settings on 60 clips (clean and noisy) | see below | auto-detect + plain transcription 60/60, chosen; both codemix settings 59/60, [eval/hearing.md](eval/hearing.md) |
+| Time to first sound | `npm run latency` (app running) | voice turns median 0.8 s; turns that need Claude median 2.1 s, [eval/latency.md](eval/latency.md) |
+| Before and after audio | see below | [samples/README.md](samples/README.md) |
+
+Live scripts run inside the container, so the keys stay there:
+
+```
+docker compose run --rm -v ./scripts:/app/scripts -v ./eval:/app/eval trishar node scripts/eval.ts
+docker compose run --rm -v ./scripts:/app/scripts -v ./eval:/app/eval trishar node scripts/hearing.ts score
+docker compose run --rm -v ./scripts:/app/scripts -v ./samples:/app/samples trishar node scripts/samples.ts
+```
+
+`npm run test:browser` needs ffmpeg and a Chromium: run `npx playwright-core install chromium-headless-shell`, or set `CHROME_PATH`.
+
+To test hearing with real voices, record a few clips on a phone (Telugu, English, mixed, some with shop noise), put them in `eval/audio/real/`, and list them in `eval/audio/real/labels.json` as `{"clip1.m4a": "te2"}` using the utterance ids from `eval/utterances.json`. Then run the hearing score again.
+
+## Using it on a phone
+
+Browsers allow the microphone only on https or localhost. Over your Wi-Fi address (http://192.168.x.x:3000) typing works but the microphone does not. For a phone demo, run an HTTPS tunnel such as `cloudflared tunnel --url http://localhost:3000` and open the https address it prints. Anyone with that address can use the app and your API credits until the spend cap stops it, so stop the tunnel after the demo.
+
+## Privacy
+
+Voice clips are sent to Sarvam and the text is sent to Anthropic. The demo uses made-up customers only. Do not load real customer data without a DPDP review.
+
+## Limits
+
+- One shop, no login. Conversations are kept in memory and reset when the server restarts.
+- Reminders are saved, not sent. There is no WhatsApp or SMS.
+- Tested in desktop Chromium only. Check iOS Safari and Android Chrome by hand before a demo.

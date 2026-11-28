@@ -1,0 +1,270 @@
+// Stage checks in a real browser (Chromium) against the fake Sarvam and Claude: the mic cases
+// use fake microphone input made with ffmpeg. No keys and no cost. Writes eval/browser.md.
+//   npm run test:browser
+// Needs ffmpeg and a Chromium: `npx playwright-core install chromium-headless-shell`, or set
+// CHROME_PATH to one. Real phones (iOS Safari, Android Chrome) still need a check by hand.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { KEYS, startApp } from "../test/app.ts";
+import { startFake } from "../test/fake-upstream.ts";
+
+const tmp = mkdtempSync(join(tmpdir(), "trishar-audio-"));
+const ff = (args: string[], out: string) => (execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...args, join(tmp, out)]), join(tmp, out));
+const SPEECH = "eval/audio/synth/en1~pooja.mp3";
+const audio = {
+  speech: ff(["-i", SPEECH, "-af", "adelay=500|500,apad=pad_dur=3", "-ar", "48000", "-ac", "1"], "speech.wav"),
+  noisySpeech: ff(["-i", SPEECH, "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.04:duration=7", "-filter_complex", "[0]adelay=500|500,volume=2[v];[v][1]amix=inputs=2:duration=longest", "-ar", "48000", "-ac", "1"], "noisy-speech.wav"),
+  silence: ff(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "8"], "silence.wav"),
+  noise: ff(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.04:duration=8", "-ar", "48000"], "noise.wav"),
+  // Two minutes of talk without a pause: a warbling tone that never goes quiet.
+  long: ff(["-f", "lavfi", "-i", "aevalsrc=0.3*sin(2*PI*(250+60*sin(2*PI*4*t))*t):s=48000:d=120", "-af", "adelay=400"], "long.wav"),
+};
+const replyMp3 = readFileSync(ff(["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "24000"], "reply.mp3"));
+
+const fake = await startFake();
+fake.audio = replyMp3;
+const app = await startApp(fake.url);
+const results: { name: string; ok: boolean; detail: string }[] = [];
+const reset = () => Object.assign(fake.mode, { stt: "ok", tts: "ok", claude: "ok", transcript: "Which customers have pending follow-ups?" });
+
+async function open(args: string[] = [], mic = true, init?: () => void): Promise<{ browser: Browser; page: Page; seen: string[] }> {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ["--use-fake-device-for-media-stream", ...args] });
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  if (mic) await context.grantPermissions(["microphone"], { origin: app.url });
+  if (init) await context.addInitScript(init);
+  const page = await context.newPage();
+  const seen: string[] = []; // every response body, to look for keys
+  page.on("response", async (r) => {
+    try {
+      seen.push((await r.body()).toString("latin1"));
+    } catch { /* bodies of aborted or streamed requests */ }
+  });
+  await page.goto(app.url);
+  await page.waitForFunction(() => document.querySelector("#mic") && !document.querySelector("#mic")!.hasAttribute("hidden"));
+  // Record each state line the page shows (Listening, Thinking, Speaking).
+  await page.evaluate(() => {
+    (window as any).states = [];
+    new MutationObserver(() => (window as any).states.push(document.getElementById("state")!.textContent)).observe(document.getElementById("state")!, { childList: true, subtree: true, characterData: true });
+  });
+  return { browser, page, seen };
+}
+const idle = (page: Page, ms = 25_000) => page.waitForFunction(() => !document.querySelector("#log .wait") && !document.querySelector("#mic[aria-pressed=true]"), null, { timeout: ms });
+const last = (page: Page, sel: string) => page.locator(sel).last().textContent();
+// Tap the mic and wait until it is really listening (the mic permission check is async).
+const talk = async (page: Page) => (await page.click("#mic"), await page.waitForSelector("#mic[aria-pressed=true]"));
+const alive = async (page: Page) => !(await page.locator("#send").isDisabled()) && !(await page.locator("#text").isDisabled());
+
+async function check(name: string, fn: () => Promise<string>) {
+  reset();
+  try {
+    results.push({ name, ok: true, detail: await fn() });
+  } catch (err) {
+    results.push({ name, ok: false, detail: (err as Error).message.split("\n")[0] });
+  }
+  console.log(`${results.at(-1)!.ok ? "PASS" : "FAIL"} ${name}: ${results.at(-1)!.detail}`);
+}
+function must(cond: unknown, msg: string) {
+  if (!cond) throw new Error(msg);
+}
+
+await check("Mic denied: clear message, typing still works", async () => {
+  const { browser, page } = await open([], false);
+  try {
+    await page.click("#mic");
+    await page.waitForSelector("#log .err");
+    const err = await last(page, "#log .err");
+    must(/blocked/.test(err ?? ""), `error was: ${err}`);
+    await page.fill("#text", "which customers have pending follow-ups");
+    await page.press("#text", "Enter");
+    await idle(page);
+    must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "typed turn did not answer");
+    return `"${err}"; typed turn answered`;
+  } finally {
+    await browser.close();
+  }
+});
+
+for (const [name, file] of [["Silence: nothing is sent, owner is told", audio.silence], ["Background noise only: not taken as speech", audio.noise]] as const) {
+  await check(name, async () => {
+    const { browser, page } = await open([`--use-file-for-fake-audio-capture=${file}%noloop`, "--use-fake-ui-for-media-stream"]);
+    try {
+      const before = fake.calls.stt;
+      await page.click("#mic");
+      await page.waitForSelector("#log .note", { timeout: 10_000 });
+      const note = await last(page, "#log .note");
+      must(/didn't hear/.test(note ?? ""), `note was: ${note}`);
+      must(fake.calls.stt === before, "audio was sent to speech-to-text");
+      must(await alive(page), "buttons left disabled");
+      return `"${note}"; no speech-to-text call`;
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+for (const [name, file] of [["Speech: stops by itself, shows Heard as, answers", audio.speech], ["Speech with shop noise: stops by itself, answers", audio.noisySpeech]] as const) {
+  await check(name, async () => {
+    const { browser, page } = await open([`--use-file-for-fake-audio-capture=${file}%noloop`, "--use-fake-ui-for-media-stream"]);
+    try {
+      const t0 = Date.now();
+      await talk(page);
+      await idle(page);
+      const heard = await last(page, "#log .me");
+      must(/^Heard as:/.test(heard ?? ""), `user bubble: ${heard}`);
+      must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "no reply");
+      await page.waitForFunction(() => (window as any).states.some((s: string) => s.startsWith("Speaking")), null, { timeout: 5000 });
+      const states = [...new Set((await page.evaluate(() => (window as any).states)) as string[])].filter(Boolean).map((s) => s.split("…")[0]);
+      must(states.includes("Listening") && states.includes("Thinking") && states.includes("Speaking"), `states: ${states}`);
+      return `stopped and answered in ${((Date.now() - t0) / 1000).toFixed(1)} s; states ${states.join(" > ")}`;
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+await check("Two minutes of talk: stops at 15 s, still answers", async () => {
+  const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.long}%noloop`, "--use-fake-ui-for-media-stream"]);
+  try {
+    const t0 = Date.now();
+    await talk(page);
+    await page.waitForFunction(() => [...document.querySelectorAll("#log .note")].some((n) => /15 seconds/.test(n.textContent!)), null, { timeout: 20_000 });
+    const stoppedAt = (Date.now() - t0) / 1000;
+    await idle(page);
+    must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "no reply after the cut");
+    must(stoppedAt < 17, `stopped at ${stoppedAt} s`);
+    return `stopped at ${stoppedAt.toFixed(1)} s with a note, then answered`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Speech-to-text fails: message + Retry, then Retry works", async () => {
+  const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.speech}%noloop`, "--use-fake-ui-for-media-stream"]);
+  try {
+    fake.mode.stt = "500";
+    await talk(page);
+    await idle(page);
+    const err = await last(page, "#log .err");
+    must(/speech service/.test(err ?? ""), `error: ${err}`);
+    must(await alive(page), "buttons dead after the failure");
+    fake.mode.stt = "ok";
+    await page.locator("#log .err button", { hasText: "Retry" }).click();
+    await idle(page);
+    must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "retry did not answer");
+    return `"${err}" then Retry answered`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Claude hangs: quick rules answer within the timeout, with a notice", async () => {
+  const { browser, page } = await open();
+  try {
+    fake.mode.claude = "hang";
+    const t0 = Date.now();
+    await page.fill("#text", "set a reminder for them");
+    await page.press("#text", "Enter");
+    await idle(page);
+    const s = (Date.now() - t0) / 1000;
+    const note = await last(page, "#log .note");
+    must(/timed out/.test(note ?? ""), `note: ${note}`);
+    must(await alive(page), "buttons dead");
+    return `answered in ${s.toFixed(1)} s; "${note}"`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Voice reply fails: text stays, Try voice again works", async () => {
+  const { browser, page } = await open();
+  try {
+    fake.mode.tts = "500";
+    await page.click("#chips button >> nth=0");
+    await idle(page);
+    await page.waitForSelector("#log .note button", { timeout: 8000 });
+    must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "text reply missing");
+    fake.mode.tts = "ok";
+    await page.locator("#log .note button", { hasText: "Try voice again" }).click();
+    await page.waitForFunction(() => (window as any).states.some((s: string) => s.startsWith("Speaking")), null, { timeout: 8000 });
+    return "text shown, voice note with button; second try played";
+  } finally {
+    await browser.close();
+  }
+});
+
+// Playwright's own clicks count as taps, so the browser never refuses here; instead the page's
+// first two play() calls are refused the way iOS refuses them, and the third is real.
+await check("Autoplay refused (iOS rule, simulated): Play reply button, one tap plays", async () => {
+  const { browser, page } = await open([], true, () => {
+    let n = 0;
+    const real = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      return n++ < 2 ? Promise.reject(new DOMException("refused", "NotAllowedError")) : real.call(this);
+    };
+  });
+  try {
+    await page.click("#chips button >> nth=0");
+    await idle(page);
+    const play = page.locator("#log .bot button", { hasText: "Play reply" });
+    await play.waitFor({ timeout: 5000 });
+    await play.click();
+    await page.waitForFunction(() => (window as any).states.some((s: string) => s.startsWith("Speaking")), null, { timeout: 5000 });
+    return "play was refused, the button appeared, one tap played it";
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Double tap on a quick reply sends one turn; yes twice saves once", async () => {
+  const { browser, page } = await open();
+  try {
+    let turns = 0;
+    page.on("request", (r) => r.url().endsWith("/api/turn") && turns++);
+    await page.dblclick("#chips button >> nth=0");
+    await idle(page);
+    const fromDouble = turns;
+    must(fromDouble === 1, `${fromDouble} turns sent`);
+    await page.click("#chips button >> nth=2"); // reminder tomorrow 10 am
+    await idle(page);
+    await page.click("#chips button >> text=Yes, save");
+    await idle(page);
+    must(/^Done/.test((await last(page, "#log .bot")) ?? ""), "no Done");
+    await page.fill("#text", "yes");
+    await page.press("#text", "Enter");
+    await idle(page);
+    const again = await last(page, "#log .bot");
+    must(/[Nn]othing/.test(again ?? ""), `second yes: ${again}`);
+    must((await page.locator("#count").textContent()) === "5", "saved count is not 5");
+    return `double tap sent ${fromDouble} turn; second yes: "${again}"; 5 reminders saved`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Keys never reach the browser (page, scripts, every response)", async () => {
+  const { browser, page, seen } = await open();
+  try {
+    await page.click("#chips button >> nth=0");
+    await idle(page);
+    await page.waitForTimeout(1500);
+    const html = await page.content();
+    const leak = [html, ...seen].some((t) => t.includes(KEYS.sarvam) || t.includes(KEYS.anthropic));
+    must(!leak, "a key appeared in the browser");
+    return `${seen.length} responses checked, no key`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await app.stop();
+await fake.close();
+const pass = results.filter((r) => r.ok).length;
+let md = `# Browser checks\n\nRun ${new Date().toISOString()} in headless Chromium at 375 px against the fake Sarvam and Claude, with fake microphone input. ${pass}/${results.length} pass.\n\n| Case | Result | What happened |\n|---|---|---|\n`;
+for (const r of results) md += `| ${r.name} | ${r.ok ? "pass" : "FAIL"} | ${r.detail.replaceAll("|", "/")} |\n`;
+md += `\nNot covered here: real iOS Safari and Android Chrome, a real microphone in a real shop. Check those by hand before the demo.\n`;
+writeFileSync("eval/browser.md", md);
+console.log(`\n${pass}/${results.length} pass, wrote eval/browser.md`);
+process.exit(pass === results.length ? 0 : 1);

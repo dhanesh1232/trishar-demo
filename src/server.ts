@@ -1,0 +1,283 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
+import { claudeOn, neutral, understand } from "./brain.ts";
+import { respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
+import { cost, Limits } from "./limits.ts";
+import {
+  clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
+  type Voice,
+} from "./sarvam.ts";
+
+const num = (name: string, fallback: number) => {
+  const v = Number(process.env[name] ?? fallback);
+  if (Number.isFinite(v) && v >= 0) return v;
+  console.error(`${name} is not a number; using ${fallback}`);
+  return fallback;
+};
+const PORT = num("PORT", 3000);
+const STORE_DIR = process.env.STORE_DIR || "store";
+const STORE = `${STORE_DIR}/reminders.json`;
+const MAX_AUDIO = 5 * 1024 * 1024;
+const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mpeg"]);
+const TextBody = z.object({ text: z.string().trim().min(1).max(300) });
+
+const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
+const limits = new Limits({
+  perMinute: num("TURNS_PER_MINUTE", 10),
+  perDay: 200,
+  capInr: num("DAILY_SPEND_CAP_INR", 200), // founder's pick, 28 Nov 2026
+  file: `${STORE_DIR}/spend.json`,
+});
+
+function loadReminders(): Reminder[] {
+  try {
+    return JSON.parse(readFileSync(STORE, "utf8"));
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return [];
+    throw err;
+  }
+}
+
+// Write to a temp file, then rename: a crash mid-write never leaves a half file.
+function saveReminders(add: Reminder[]): void {
+  mkdirSync(STORE_DIR, { recursive: true });
+  writeFileSync(`${STORE}.tmp`, JSON.stringify([...loadReminders(), ...add], null, 2));
+  renameSync(`${STORE}.tmp`, STORE);
+}
+
+// shortcut: sessions live in memory (lost on restart, one process only), fine for a demo; move to Postgres for real use.
+const sessions = new Map<string, Session & { lang?: Lang }>();
+function remember(id: string, s: Session): void {
+  sessions.delete(id);
+  sessions.set(id, s);
+  if (sessions.size > 500) sessions.delete(sessions.keys().next().value!);
+}
+const busy = new Set<string>(); // sessions with a turn in flight
+
+// Behind a local tunnel (cloudflared) every request arrives from a private address, so the
+// tunnel's client-IP header is used then. It can be faked on the LAN; the spend cap still holds.
+const PRIVATE = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|::ffff:(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|f[cd])/;
+function visitor(c: Context): string {
+  const ip = getConnInfo(c).remote.address ?? "unknown";
+  const forwarded = c.req.header("cf-connecting-ip");
+  return forwarded && PRIVATE.test(ip) ? forwarded : ip;
+}
+
+type Status = 400 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502;
+const fail = (c: Context, status: Status, error: string, code: string) => c.json({ success: false, error, code }, status);
+
+const app = new Hono();
+
+// Which services are on, as booleans only, so the page can say what is missing.
+app.get("/api/status", (c) => {
+  const capped = limits.capped();
+  return c.json({
+    success: true, voice: voiceOn && !capped, claude: claudeOn && !capped, capped, voiceMissing: !voiceOn, claudeMissing: !claudeOn,
+    voiceName: `${voice.model}/${voice.speaker}`,
+  });
+});
+
+// Saved reminders, oldest first.
+app.get("/api/reminders", (c) => {
+  try {
+    return c.json({ success: true, reminders: loadReminders() });
+  } catch {
+    console.error("reminders: unreadable");
+    return fail(c, 500, "Could not read saved reminders.", "STORE_READ_FAILED");
+  }
+});
+
+// One turn: typed text (JSON) or a voice clip (multipart "audio") in; the reply text and the
+// id of its audio out. The audio is made while the browser asks for it.
+app.post(
+  "/api/turn",
+  bodyLimit({ maxSize: MAX_AUDIO + 64 * 1024, onError: (c) => fail(c, 413, "That recording is too long. Keep it under 15 seconds.", "TOO_LARGE") }),
+  async (c) => {
+    const sid = c.req.header("x-session") ?? "";
+    if (!/^[0-9a-f]{32}$/.test(sid)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+    if (busy.has(sid)) return fail(c, 409, "Still working on your last message.", "BUSY");
+    const refused = limits.take(visitor(c));
+    if (refused) {
+      const wait = refused === "minute" ? "Please wait a minute and try again." : "Today's limit for this device is used up. Try again tomorrow.";
+      return fail(c, 429, `Too many messages. ${wait}`, "RATE_LIMITED");
+    }
+    busy.add(sid);
+    try {
+      return await turn(c, sid);
+    } finally {
+      busy.delete(sid);
+    }
+  },
+);
+
+async function turn(c: Context, sid: string) {
+  const capped = limits.capped();
+  const notices: string[] = [];
+  if (capped) notices.push("Today's spend limit is reached, so Trishar is in text-only demo mode until midnight.");
+
+  let text: string;
+  let voiced = false;
+  if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
+    if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing. Please type instead.", "VOICE_OFF");
+    if (capped) return fail(c, 400, "Today's spend limit is reached. Please type instead.", "CAPPED");
+    const audio = (await c.req.parseBody()).audio;
+    if (!(audio instanceof File) || audio.size === 0) return fail(c, 400, "No recording reached me. Please try again.", "BAD_AUDIO");
+    const type = audio.type.split(";")[0];
+    if (!AUDIO_TYPES.has(type)) return fail(c, 415, "This browser records in a format I can't read. Please type instead.", "BAD_AUDIO_TYPE");
+    limits.spend(cost.stt());
+    try {
+      text = (await transcribe(new Blob([await audio.arrayBuffer()], { type }))).text;
+    } catch (err) {
+      const why = err instanceof SpeechError ? err.message : "failed";
+      console.error(`stt: ${why}`);
+      return why === "timed out"
+        ? fail(c, 502, "The speech service is slow right now. Tap Retry, or type instead.", "STT_TIMEOUT")
+        : fail(c, 502, "The speech service didn't answer. Tap Retry, or type instead.", "STT_FAILED");
+    }
+    if (!text) return fail(c, 422, "I couldn't hear any words. Tap the mic and speak again.", "NO_SPEECH");
+    voiced = true;
+  } else {
+    const parsed = TextBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "Please send a message of 1 to 300 characters.", "BAD_TEXT");
+    text = parsed.data.text;
+  }
+
+  const now = new Date();
+  const s = sessions.get(sid) ?? {};
+  const u = await understand(text, now, Boolean(s.proposal), !capped);
+  if (u.tokens) limits.spend(cost.claude(u.tokens.input, u.tokens.output));
+  if (u.notice) notices.push(u.notice);
+  // "ok" or "yes" carries no language: keep the one the owner was already using.
+  if (s.lang && neutral(text)) u.intent.lang = s.lang;
+  s.lang = u.intent.lang;
+
+  let saved = false;
+  let reply;
+  try {
+    reply = respond(u.intent, s, now, customers, (r) => {
+      saveReminders(r);
+      saved = true;
+    });
+  } catch {
+    console.error("save: failed");
+    return fail(c, 500, "I couldn't save the reminders, so nothing was saved. Please say yes again.", "SAVE_FAILED");
+  }
+  remember(sid, s);
+
+  let speechId: string | null = null;
+  if (voiceOn && !capped) {
+    speechId = startSpeech(reply.speech, u.intent.lang);
+    limits.spend(cost.tts(reply.speech.length, voice.model));
+  }
+  return c.json({
+    success: true,
+    heard: text,
+    voiced,
+    display: reply.display,
+    speechId,
+    lang: u.intent.lang,
+    awaitingConfirm: Boolean(s.proposal),
+    saved,
+    via: u.via,
+    notice: notices.join(" ") || null,
+  });
+}
+
+// A reply's audio as MP3. Plays while it is still being made; byte ranges (Safari) are
+// answered once the clip is complete. A failed clip is tried again on the next request.
+app.get("/api/speech/:id", async (c) => {
+  const clip = getClip(c.req.param("id"));
+  if (!clip) return fail(c, 404, "This reply's audio has expired.", "NO_CLIP");
+  if (retryClip(clip)) limits.spend(cost.tts(clip.text.length, voice.model));
+  if (c.req.header("range")) {
+    try {
+      return audioBody(c, await wholeClip(clip));
+    } catch {
+      return fail(c, 502, "The voice reply failed. The text is on screen.", "TTS_FAILED");
+    }
+  }
+  await firstAudio(clip);
+  if (clip.error && !clip.chunks.length) return fail(c, 502, "The voice reply failed. The text is on screen.", "TTS_FAILED");
+  return c.body(clipStream(clip), 200, AUDIO_HEADERS);
+});
+
+const AUDIO_HEADERS = { "content-type": "audio/mpeg", "cache-control": "no-store", "accept-ranges": "bytes" };
+// Whole audio, or the byte range asked for (Safari will not play media without ranges).
+function audioBody(c: Context, buf: Buffer) {
+  const all = buf as Uint8Array<ArrayBuffer>; // Node buffers here are never shared memory
+  const range = /^bytes=(\d*)-(\d*)$/.exec(c.req.header("range") ?? "");
+  if (!range) return c.body(all, 200, AUDIO_HEADERS);
+  const start = range[1] ? Number(range[1]) : Math.max(0, all.length - Number(range[2]));
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), all.length - 1) : all.length - 1;
+  if (start >= all.length || start > end) return c.body(null, 416, { "content-range": `bytes */${all.length}` });
+  return c.body(all.subarray(start, end + 1), 206, { ...AUDIO_HEADERS, "content-range": `bytes ${start}-${end}/${all.length}` });
+}
+
+// The /voices page's samples: fixed texts from public/voices/manifest.json in a listed voice,
+// made on first play and kept on disk. The fixed list bounds what the page can ever cost.
+type Manifest = { generated: string; replies: { id: string; lang: Lang; text: string }[]; voices: { value: string }[] };
+let manifest: Manifest | null = null;
+try {
+  manifest = JSON.parse(readFileSync("public/voices/manifest.json", "utf8"));
+} catch {
+  console.error("voices: no manifest; run scripts/voices.ts to build the /voices page");
+}
+const making = new Map<string, Promise<Buffer>>();
+
+async function makeSample(file: string, text: string, lang: Lang, v: Voice): Promise<Buffer> {
+  const { res, stop } = await synthesize(text, lang, v);
+  try {
+    const audio = Buffer.from(await res.arrayBuffer());
+    mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
+    writeFileSync(file, audio);
+    return audio;
+  } finally {
+    stop();
+  }
+}
+
+// One sample of the voices page as MP3, e.g. ?voice=bulbul:v3/anand&reply=list-te.
+app.get("/api/voice-sample", async (c) => {
+  const v = parseVoice(c.req.query("voice") ?? "");
+  const reply = manifest?.replies.find((r) => r.id === c.req.query("reply"));
+  if (!manifest || !v || !reply || !manifest.voices.some((x) => x.value === `${v.model}/${v.speaker}`)) {
+    return fail(c, 404, "Unknown voice or sample.", "NO_SAMPLE");
+  }
+  if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing.", "VOICE_OFF");
+  const file = `${STORE_DIR}/voices/${manifest.generated.replace(/\D/g, "")}/${v.model.replace(/\W+/g, "-")}--${v.speaker}--${reply.id}.mp3`;
+  let audio: Buffer;
+  try {
+    audio = readFileSync(file);
+  } catch {
+    if (limits.capped()) return fail(c, 429, "Today's spend limit is reached.", "CAPPED");
+    let job = making.get(file);
+    if (!job) {
+      job = makeSample(file, reply.text, reply.lang, v);
+      making.set(file, job);
+      job.then(() => making.delete(file), () => making.delete(file));
+      limits.spend(cost.tts(reply.text.length, v.model));
+    }
+    try {
+      audio = await job;
+    } catch (err) {
+      console.error(`voice sample: ${err instanceof SpeechError ? err.message : "failed"}`);
+      return fail(c, 502, "Couldn't make this sample. Tap play again.", "TTS_FAILED");
+    }
+  }
+  return audioBody(c, audio);
+});
+
+app.get("/voices", (c) => c.redirect("/voices.html"));
+app.use("/*", serveStatic({ root: "./public" }));
+
+serve({ fetch: app.fetch, port: PORT }, (info) => {
+  console.log(`Trishar on http://localhost:${info.port}`);
+  console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
+  if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");
+  console.log(`understanding: ${claudeOn ? "Claude, with quick rules for clear phrases" : "quick rules, ANTHROPIC_API_KEY missing"}`);
+});
