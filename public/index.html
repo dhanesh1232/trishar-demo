@@ -229,6 +229,24 @@
     .due.late { color: var(--danger); }
     .due.today { color: var(--text); }
     .card .empty { margin: 0; color: var(--muted); font-size: .875rem; }
+    /* ERIX card: what is connected, and what the owner allowed there. */
+    .pill { margin-left: auto; padding: 0 10px; border-radius: 12px; background: var(--surface-2); color: var(--muted); font-size: .75rem; font-weight: 600; line-height: 24px; white-space: nowrap; }
+    .pill::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+    .pill.connected { background: var(--ok-soft); color: var(--ok); }
+    .pill.reconnect { background: var(--warn-bg); color: var(--warn-ink); }
+    .erix .ws { margin: 0 0 4px; }
+    .erix .ws b { display: block; font-weight: 600; }
+    .erix .ws small, .erix .use { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+    .erix .perms li { gap: 8px; padding: 6px 0; font-size: .875rem; }
+    .erix .perms .tag { flex: none; width: 44px; color: var(--muted); font-size: .6875rem; font-weight: 600; }
+    .erix .perms .is { margin-left: auto; color: var(--ok); font-size: .75rem; font-weight: 600; white-space: nowrap; }
+    .erix .perms .off, .erix .perms .off .is { color: var(--muted); }
+    .erix .guard { margin: 0; padding: 8px 0 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
+    .erix .use { margin: 4px 0 0; }
+    .erix .cta { width: 100%; min-height: 48px; margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: var(--sh-1); }
+    .erix .cta:disabled { opacity: .6; cursor: default; }
+    .erix .quiet { min-height: 40px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--muted); font-size: .8125rem; text-decoration: underline; text-underline-offset: 3px; }
+    .erix .warn { margin: 8px 0 0; color: var(--danger); font-size: .8125rem; }
     .side-foot { display: flex; justify-content: center; }
     .side-foot button { min-height: 48px; padding: 0 16px; border: 0; background: none; color: var(--muted); font-size: .8125rem; text-decoration: underline; text-underline-offset: 3px; }
     #sheet { width: 100%; max-width: 560px; max-height: 85dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: var(--r) var(--r) 0 0; background: var(--bg); color: var(--text); box-shadow: var(--sh-2); }
@@ -289,6 +307,10 @@
     </div>
 
     <aside id="side" aria-label="Follow-ups and reminders">
+      <section class="card erix" id="erix" aria-labelledby="erix-title" hidden>
+        <h2 id="erix-title">ERIX <span class="pill" id="erix-state">Not connected</span></h2>
+        <div id="erix-body" aria-live="polite"></div>
+      </section>
       <section class="card">
         <h2>Pending follow-ups <span class="badge" id="pcount">0</span></h2>
         <ul id="pending"></ul>
@@ -633,6 +655,86 @@
       setCounts();
     }
 
+    // ERIX card. Mark reads, Strike acts, and Guard is the rule that nothing is sent, called
+    // or changed without the owner's yes. The permissions are the ones switched on in ERIX.
+    const PERMS = [
+      ["crm:read", "Mark", "Read leads and follow-ups"],
+      ["crm:write", "Strike", "Add notes, move stages"],
+      ["whatsapp:send", "Strike", "Send WhatsApp messages"],
+      ["voice:call", "Strike", "Place phone calls"],
+    ];
+    let erixWatch = null;
+    async function loadErix() {
+      let s;
+      try {
+        s = await api("/api/connections/erix");
+      } catch {
+        return null; // the card stays as it was
+      }
+      $("erix").hidden = !s.available;
+      if (!s.available) return s;
+      const pill = $("erix-state");
+      pill.className = `pill ${s.state}`;
+      pill.textContent = { connected: "Connected", reconnect: "Reconnect needed", disconnected: "Not connected" }[s.state];
+      const body = $("erix-body");
+      if (s.state !== "connected") {
+        const why = s.state === "reconnect" ? "ERIX ended this connection. Connect again to carry on." : "Let Trishar read your leads and act for you in ERIX. You choose there what it may do.";
+        body.replaceChildren(el("p", "empty", why));
+        button(body, s.state === "reconnect" ? "Reconnect ERIX" : "Connect ERIX", () => connectErix(), "cta");
+        return s;
+      }
+      clearInterval(erixWatch);
+      const on = new Set(s.permissions?.enabled ?? []);
+      const use = s.limits ? `Today: WhatsApp ${s.limits.whatsappUsedToday}/${s.limits.whatsappPerDay} · Calls ${s.limits.callsUsedToday}/${s.limits.callsPerDay}` : "";
+      body.replaceChildren(
+        ...(s.unreachable
+          ? [el("p", "empty", "ERIX is not answering right now. Trishar will try again when you ask.")]
+          : [
+              el("p", "ws", el("b", "", s.workspace), el("small", "", `as ${s.actingAs}`)),
+              el("ul", "perms", ...PERMS.map(([scope, group, what]) => el("li", on.has(scope) ? "" : "off", el("span", "tag", group), el("span", "", what), el("span", "is", on.has(scope) ? "On" : "Off in ERIX")))),
+              el("p", "guard", "Guard: nothing is sent, called or changed without your yes."),
+              el("p", "use", use),
+            ]),
+      );
+      button(body, "Disconnect", disconnectErix, "quiet");
+      return s;
+    }
+    // The tab opens inside the tap, so the browser allows it; ERIX's address arrives a moment later.
+    async function connectErix(tab = window.open("", "_blank")) {
+      const cta = $("erix-body").querySelector(".cta");
+      if (cta) cta.disabled = true;
+      try {
+        const { url } = await api("/api/connections/erix/connect", { method: "POST", headers: { "x-session": sid } });
+        if (tab) (tab.opener = null), (tab.location = url);
+        else {
+          // No tap came first (asked by voice), so the browser kept the tab shut: one tap opens it.
+          const n = bubble("note", "Tap to open ERIX and approve the connection.");
+          button(n, "Open ERIX", () => (n.remove(), window.open(url, "_blank", "noopener")));
+        }
+        clearInterval(erixWatch);
+        const until = Date.now() + 10 * 60_000; // ERIX gives 10 minutes to approve
+        erixWatch = setInterval(async () => {
+          if (Date.now() > until || (await loadErix())?.state === "connected") clearInterval(erixWatch);
+        }, 2000);
+      } catch (err) {
+        tab?.close();
+        $("erix-body").append(el("p", "warn", err.message));
+      } finally {
+        if (cta) cta.disabled = false;
+      }
+    }
+    async function disconnectErix() {
+      if (!confirm("Disconnect ERIX? Trishar forgets the connection on this computer. You can connect again at any time.")) return;
+      try {
+        await api("/api/connections/erix/disconnect", { method: "POST", headers: { "x-session": sid } });
+      } catch (err) {
+        $("erix-body").append(el("p", "warn", err.message));
+        return;
+      }
+      loadErix();
+    }
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && loadErix());
+
     function setMic(on) {
       mic.setAttribute("aria-pressed", String(on));
       mic.setAttribute("aria-label", on ? "Tap to stop and send" : "Tap to speak");
@@ -784,6 +886,7 @@
       setState("starting");
       loadPending();
       loadReminders();
+      loadErix();
       try {
         const s = await whenReady();
         const banners = [];

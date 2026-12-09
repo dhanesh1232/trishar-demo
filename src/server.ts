@@ -6,8 +6,11 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { askClaude, claudeOn, needsClaude, neutral, rules, understand } from "./brain.ts";
+import { AppError, ReconnectError } from "./connectors/base.ts";
+import { ConnectError, ErixConnector } from "./connectors/erix.ts";
 import { istDate, respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
 import { cost, Limits } from "./limits.ts";
+import { whoami } from "./mark.ts";
 import {
   clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
   type Voice,
@@ -70,8 +73,29 @@ function visitor(c: Context): string {
   return forwarded && PRIVATE.test(ip) ? forwarded : ip;
 }
 
-type Status = 400 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
+type Status = 400 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
 const fail = (c: Context, status: Status, error: string, code: string) => c.json({ success: false, error, code }, status);
+
+// ERIX (Connect ERIX). Laptop only: the routes below and every ERIX tool answer only a request
+// from this machine itself. TRISHAR_ERIX_REMOTE=true, and nothing else, opens them to a tunnel.
+const erix = new ErixConnector({ apiBase: process.env.ERIX_API_BASE, connectUi: process.env.ERIX_CONNECT_UI });
+const ERIX_REMOTE = process.env.TRISHAR_ERIX_REMOTE === "true";
+const SID = /^[0-9a-f]{32}$/;
+let listenPort = PORT; // the real port once listening
+// From this machine itself: a loopback socket, a loopback Host, and none of the headers a
+// tunnel or proxy adds (cloudflared also connects from 127.0.0.1).
+const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
+function local(c: Context): boolean {
+  const host = (c.req.header("host") ?? "").replace(/:\d+$/, "").toLowerCase();
+  return (
+    LOOPBACK.test(getConnInfo(c).remote.address ?? "") &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(host) &&
+    !c.req.header("cf-connecting-ip") &&
+    !c.req.header("x-forwarded-for") &&
+    !c.req.header("forwarded")
+  );
+}
+const erixOpen = (c: Context) => ERIX_REMOTE || local(c);
 
 const app = new Hono();
 
@@ -379,11 +403,62 @@ app.get("/api/voice-sample", async (c) => {
   }
 });
 
+// The ERIX card: connected or not, and when connected the workspace and what the owner
+// allowed, read fresh from ERIX. No token ever leaves the server.
+app.get("/api/connections/erix", async (c) => {
+  c.header("cache-control", "no-store");
+  if (!erixOpen(c)) return c.json({ success: true, available: false, state: "disconnected" });
+  if (erix.status() !== "connected") return c.json({ success: true, available: true, state: erix.status() });
+  try {
+    const me = await whoami(erix);
+    if (!me) throw new AppError(0);
+    return c.json({ success: true, available: true, state: "connected", workspace: me.workspace, actingAs: me.actingAs, permissions: me.scopes, limits: me.limits });
+  } catch (err) {
+    if (err instanceof ReconnectError) return c.json({ success: true, available: true, state: "reconnect" });
+    console.error(`erix: ${err instanceof AppError ? `HTTP ${err.status}` : "failed"}`);
+    return c.json({ success: true, available: true, state: "connected", unreachable: true });
+  }
+});
+
+// Starts sign-in: the page opens the address this answers. The session header keeps other
+// sites' forms from starting or ending a connection.
+app.post("/api/connections/erix/:action{connect|disconnect}", (c) => {
+  if (!SID.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  if (!erixOpen(c)) return fail(c, 403, "ERIX can be connected only on the computer that runs Trishar.", "LOCAL_ONLY");
+  if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
+  if (c.req.param("action") === "connect") return c.json({ success: true, url: erix.connect(`http://127.0.0.1:${listenPort}/erix/callback`) });
+  erix.disconnect();
+  console.log("erix: disconnected");
+  return c.json({ success: true });
+});
+
+// ERIX sends the browser back here after the owner pressed Allow or Deny. Whatever
+// TRISHAR_ERIX_REMOTE says, only a request from this machine itself is accepted.
+const notice = (text: string, ok: boolean) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trishar and ERIX</title>
+<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;font:16px/1.5 Inter,system-ui,sans-serif;background:#f6f6f3;color:#15201c}main{max-width:420px;margin:24px;padding:24px;background:#fff;border-radius:14px;box-shadow:0 1px 2px rgb(15 23 20/6%),0 6px 16px rgb(15 23 20/8%)}b{display:block;margin-bottom:8px;color:${ok ? "#1d7a45" : "#b42318"}}a{display:inline-block;margin-top:16px;color:#0a7768}@media(prefers-color-scheme:dark){body{background:#0f1412;color:#e9eeeb}main{background:#171d1b}b{color:${ok ? "#4cc583" : "#ff8a80"}}a{color:#2bb39f}}</style>
+<main><b>${ok ? "ERIX connected ✓" : "ERIX is not connected"}</b>${text}<br><a href="/">Back to Trishar</a></main>`;
+app.get("/erix/callback", async (c) => {
+  c.header("cache-control", "no-store");
+  c.header("referrer-policy", "no-referrer");
+  if (!local(c)) return c.html(notice("Open this on the computer that runs Trishar.", false), 403);
+  try {
+    await erix.finish(new URL(c.req.url).searchParams);
+    console.log("erix: connected");
+    return c.html(notice("You can close this tab and go back to Trishar.", true));
+  } catch (err) {
+    console.error(`erix: sign-in ${err instanceof ConnectError ? err.code : err instanceof AppError ? `HTTP ${err.status}` : "failed"}`);
+    return c.html(notice(err instanceof ConnectError ? err.message : "ERIX did not answer, so nothing was connected. Press Connect ERIX to try again.", false), 400);
+  }
+});
+
 app.get("/voices", (c) => c.redirect("/voices.html"));
 app.use("/*", serveStatic({ root: "./public" }));
 
 serve({ fetch: app.fetch, port: PORT }, (info) => {
+  listenPort = info.port;
   console.log(`Trishar on http://localhost:${info.port}`);
+  console.log(`erix: ${erix.status()} (${erix.apiBase})`);
+  if (ERIX_REMOTE) console.warn("erix: TRISHAR_ERIX_REMOTE=true, so anyone who can open this page through a tunnel can use the ERIX connection");
   console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
   if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");
   console.log(`understanding: ${claudeOn ? "Claude, with quick rules for clear phrases" : "quick rules, ANTHROPIC_API_KEY missing"}`);

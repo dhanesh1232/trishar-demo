@@ -232,3 +232,9 @@ export async function startFakeErix(): Promise<FakeErix> {
   fake.close = () => new Promise((r) => (server.closeAllConnections(), server.close(() => r())));
   return fake;
 }
+
+/** Connect ERIX as the owner would: press the button in Trishar, allow (or deny) in ERIX, come back. */
+export async function ownerConnects(appUrl: string, erix: FakeErix, how: "allow" | "deny" = "allow"): Promise<Response> {
+  const started = await fetch(`${appUrl}/api/connections/erix/connect`, { method: "POST", headers: { "x-session": "0".repeat(32) } });
+  return fetch(erix.answer((await started.json()).url, how));
+}

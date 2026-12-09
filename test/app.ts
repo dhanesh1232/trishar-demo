@@ -14,6 +14,7 @@ export async function startApp(upstream: string, env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       PORT: "0",
       STORE_DIR: store,
+      HOME: store, // the ERIX token file lives under the home folder: tests never see a real one
       SARVAM_API_KEY: KEYS.sarvam,
       SARVAM_BASE_URL: upstream,
       ANTHROPIC_API_KEY: KEYS.anthropic,
