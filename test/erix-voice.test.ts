@@ -8,6 +8,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { maskPhones } from "../src/activity.ts";
+import { callKind } from "../src/guard.ts";
 import { startApp } from "./app.ts";
 import { LEADS, ownerConnects, startFakeErix, type FakeErix } from "./fake-erix.ts";
 import { startFake, type Fake } from "./fake-upstream.ts";
@@ -281,10 +282,10 @@ test("no words in the owner's mouth: a call with no reason asks why, and the own
 
   const asked = await say(s, "Saturday site visit confirm cheyyadaniki");
   assert.equal(asked.via, "rules", "the answer is taken as it is: no model rewrites it");
-  assert.match(asked.display, /^Ravi Kumar కి call చేసి ఇది చెప్పమంటారా\?/, "read back in the language of the conversation");
+  assert.match(asked.display, /^Ravi Kumar కి service call చేసి ఇది చెప్పమంటారా\?/, "read back in the language of the conversation, with the kind of call");
   assert.deepEqual(asked.erix.ask, { kind: "call", who: "Ravi Kumar", what: "Saturday site visit confirm cheyyadaniki" });
   await say(s, "avunu");
-  assert.deepEqual(erix.sent.at(-1), { tool: "erix_start_call", leadId: RAVI, goal: "Saturday site visit confirm cheyyadaniki" });
+  assert.deepEqual(erix.sent.at(-1), { tool: "erix_start_call", leadId: RAVI, goal: "Saturday site visit confirm cheyyadaniki", purpose: "service" });
 
   // A no to the question drops it: the next words are a new request, not a goal.
   const t = sid();
@@ -292,6 +293,67 @@ test("no words in the owner's mouth: a call with no reason asks why, and the own
   assert.match((await say(t, "Ravi ki call cheyyi")).display, /ఎందుకు కాల్ చేయాలి/);
   assert.match((await say(t, "vaddu")).display, /cancel చేశాను/);
   assert.equal(toErix("erix_start_call").length, 2, "only the first call's preview and its confirm reached ERIX");
+});
+
+test("the kind of call: the owner's words decide it, and a sales reason is never sent as service", async () => {
+  // The reason is a sale: sales, even when the model says service.
+  const s = sid();
+  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Diwali discount gurinchi cheppali", purpose: "service" } }];
+  const asked = await say(s, "Ravi ki call chesi Diwali discount gurinchi cheppu");
+  assert.match(asked.display, /^Ravi Kumar కి sales call చేసి ఇది చెప్పమంటారా\?/);
+  assert.equal(toErix("erix_start_call").at(-1)!.args.purpose, "sales");
+  await say(s, "avunu");
+  assert.deepEqual(erix.sent.at(-1), { tool: "erix_start_call", leadId: RAVI, goal: "Diwali discount gurinchi cheppali", purpose: "sales" });
+
+  // The model reads a sale where the rules find no word for it: the stricter reading stands.
+  const t = sid();
+  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Mana villas gurinchi cheppali", purpose: "sales" } }];
+  assert.match((await say(t, "Ravi ki call chesi mana villas gurinchi cheppu")).display, /sales call/);
+
+  // The answer to "why" names a sale ("for sales purpose").
+  const u = sid();
+  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI } }];
+  await say(u, "Ravi ki call cheyyi");
+  const sales = await say(u, "For sales purpose.");
+  assert.match(sales.display, /^Ravi Kumar కి sales call చేసి/);
+  assert.equal(toErix("erix_start_call").at(-1)!.args.purpose, "sales");
+});
+
+test("the kind of call: not clear from the owner's words, Trishar asks and never guesses", async () => {
+  const s = sid();
+  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Oka vishayam matladali", purpose: "service" } }];
+  const which = await say(s, "Ravi ki call chesi oka vishayam matladu");
+  assert.equal(which.display, "ఇది sales call ఆ, service call ఆ?");
+  assert.equal(which.listen, "more");
+  assert.equal(toErix("erix_start_call").length, 0, "nothing reaches ERIX without the kind, and the model's service is not taken");
+
+  // An answer that names no kind: asked again, still nothing to ERIX.
+  assert.equal((await say(s, "emo teliyadu")).display, "ఇది sales call ఆ, service call ఆ?");
+  assert.equal(toErix("erix_start_call").length, 0);
+
+  const asked = await say(s, "service call");
+  assert.equal(asked.via, "rules");
+  assert.match(asked.display, /^Ravi Kumar కి service call చేసి ఇది చెప్పమంటారా\? "Oka vishayam matladali"/, "the reason said earlier is kept");
+  await say(s, "avunu");
+  assert.deepEqual(erix.sent.at(-1), { tool: "erix_start_call", leadId: RAVI, goal: "Oka vishayam matladali", purpose: "service" });
+
+  // The same question after "why", and the answer "sales".
+  const t = sid();
+  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI } }];
+  await say(t, "Ravi ki call cheyyi");
+  assert.equal((await say(t, "oka vishayam cheppali")).display, "ఇది sales call ఆ, service call ఆ?");
+  assert.match((await say(t, "sales")).display, /^Ravi Kumar కి sales call చేసి ఇది చెప్పమంటారా\? "oka vishayam cheppali"/);
+  // A no drops the question.
+  const v = sid();
+  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Oka vishayam matladali" } }];
+  await say(v, "Ravi ki call chesi oka vishayam matladu");
+  assert.match((await say(v, "vaddu")).display, /cancel చేశాను/);
+
+  assert.equal(callKind("kotha project launch gurinchi"), "sales");
+  assert.equal(callKind("payment due undi, offer kuda cheppu"), "sales", "a sale wins over anything else said");
+  assert.equal(callKind("రేపటి విజిట్ గుర్తు చేయడానికి"), "reminder");
+  assert.equal(callKind("site visit confirm cheyyadaniki"), "service");
+  assert.equal(callKind("Lakshmi amma tho matladali"), null);
 });
 
 test("no words in the owner's mouth: a WhatsApp with nothing to say asks what to say", async () => {
@@ -375,7 +437,6 @@ test("refusals: fixed lines for the daily limit and the 24-hour window, ERIX's o
 test("activity: the owner can see what was asked, the tool, the result and the yes or no; never a token or a full phone", async () => {
   const s = sid();
   const activity = async (headers: Record<string, string> = {}) => (await fetch(`${app.url}/api/activity`, { headers })).json();
-  const start = (await activity()).entries.length;
   fake.script = [{ tool: "erix_list_leads", args: { query: "ravi" } }, { tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Hi Ravi" } }];
   await say(s, "Ravi 98765 43210 ki WhatsApp message pampali");
   await say(s, "avunu");
@@ -387,7 +448,7 @@ test("activity: the owner can see what was asked, the tool, the result and the y
 
   const { entries, available } = await activity();
   assert.equal(available, true);
-  const mine = entries.slice(0, entries.length - start); // newest first
+  const mine = entries.slice(0, 6); // newest first: the six lines of this test (the record shows its newest 50, so a count from before does not work)
   assert.deepEqual(
     mine.map((e: { tool: string; result: string; answer?: string; who?: string }) => [e.tool, e.result, e.answer ?? "", e.who ?? ""]),
     [

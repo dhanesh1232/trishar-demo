@@ -146,8 +146,9 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
 // What Trishar says about ERIX. Fixed lines, built by code: a read-back says exactly what ERIX
 // will send, and the four cases the owner must be able to act on (permission off, connection
 // gone, daily limit, WhatsApp's 24-hour window) never depend on a model's wording.
-// `who` is a lead's name; `what` is a message, a call's goal, a note, a stage or a result.
-type ErixFill = { who?: string; what?: string };
+// `who` is a lead's name; `what` is a message, a call's goal, a note, a stage or a result;
+// `kind` is the kind of call (sales, service, ...), as ERIX is told it.
+type ErixFill = { who?: string; what?: string; kind?: string };
 const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
   en: {
     notPermitted: () => "ERIX hasn't given me this permission, boss. Switch it on in ERIX settings.",
@@ -160,9 +161,10 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
     connecting: () => "Opening ERIX so you can connect. Press Allow there.",
     connected: () => "ERIX is already connected.",
     whyCall: (f) => `Why should I call ${f.who}?`,
+    whichCall: () => "Is this a sales call or a service call?",
     whatToSay: (f) => `What should I tell ${f.who} on WhatsApp?`,
     askWhatsapp: (f) => `Shall I send this message to ${f.who}? "${f.what}"`,
-    askCall: (f) => (f.what ? `Shall I call ${f.who} about this? "${f.what}"` : `Shall I call ${f.who}?`),
+    askCall: (f) => (f.what ? `Shall I place a ${f.kind} call to ${f.who} about this? "${f.what}"` : `Shall I place a ${f.kind} call to ${f.who}?`),
     askNote: (f) => `Shall I add this note for ${f.who}? "${f.what}"`,
     askStage: (f) => `Shall I move ${f.who} to the "${f.what}" stage?`,
     askAgain: () => "Please say yes or no.",
@@ -190,9 +192,10 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
     connecting: () => "ERIX connect చేయడానికి page open చేస్తున్నాను. అక్కడ Allow నొక్కండి.",
     connected: () => "ERIX ఇప్పటికే connect అయి ఉంది.",
     whyCall: (f) => `${f.who} కి ఎందుకు కాల్ చేయాలి?`,
+    whichCall: () => "ఇది sales call ఆ, service call ఆ?",
     whatToSay: (f) => `${f.who} కి WhatsApp లో ఏమి చెప్పాలి?`,
     askWhatsapp: (f) => `${f.who} కి ఈ message పంపనా? "${f.what}"`,
-    askCall: (f) => (f.what ? `${f.who} కి call చేసి ఇది చెప్పమంటారా? "${f.what}"` : `${f.who} కి call చేయమంటారా?`),
+    askCall: (f) => (f.what ? `${f.who} కి ${f.kind} call చేసి ఇది చెప్పమంటారా? "${f.what}"` : `${f.who} కి ${f.kind} call చేయమంటారా?`),
     askNote: (f) => `${f.who} కి ఈ note add చేయనా? "${f.what}"`,
     askStage: (f) => `${f.who} ని "${f.what}" stage కి మార్చనా?`,
     askAgain: () => "అవును లేదా వద్దు అని చెప్పండి.",

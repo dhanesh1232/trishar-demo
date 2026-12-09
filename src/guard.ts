@@ -23,7 +23,9 @@ const LEADS_MS = 10 * 60_000; // a lead found in this session needs no new searc
 export type ErixSession = {
   pending?: Pending; // a Strike read back and waiting for the owner's answer
   leads?: Record<string, { name: string; at: number }>; // lead names by id, as ERIX gave them, and when
-  asking?: { tool: string; leadId: string; who: string; at: number }; // "why should I call?": waits for the owner's own words
+  // "why should I call?" waits for the owner's own words; with `goal` set the reason is known and
+  // the question is "sales call or service call?"
+  asking?: { tool: string; leadId: string; who: string; at: number; goal?: string };
   call?: { id: string; leadId: string; who: string; until: number }; // a call Trishar started
   last?: { id: string; who: string }; // that call once it is no longer followed, so "last call result?" can still be read
   recent?: string[]; // the last few things said, so "send him that template" has something to point at
@@ -86,6 +88,26 @@ function learn(s: ErixSession, data: Record<string, unknown> | null, now: number
   return leads;
 }
 const given = (v: unknown) => typeof v === "string" && v.trim() !== "";
+
+// The kind of call, as ERIX must be told it (its "purpose"): read from the owner's own words by
+// these rules. A call that offers or sells something is a sales call, whatever else is said.
+// No rule fits: null, and Trishar asks. There is no default: ERIX has stricter rules for a sales
+// call, so a sales call must never go out as a service call.
+export type CallKind = "sales" | "service" | "reminder" | "callback" | "demo_followup";
+const KIND_WORDS: [CallKind, RegExp][] = [
+  [
+    "sales",
+    /\b(sales?|sell\w*|buy\w*|purchase|offers?|discounts?|promo\w*|deals?|schemes?|launch\w*|prices?|pricing|quot(e|ation)s?|upsell\w*|marketing|advertis\w*|(new|kotha) (product|stock|model|project|flat|plot|collection|arrival)s?|ammak\w*|ammad\w*|kon(ali|tara|adaniki))\b|అమ్మక|అమ్మడ|అమ్మాల|కొనాల|కొంటా|కొనడ|ఆఫర్|డిస్కౌంట్|ప్రమోషన్|సేల్|స్కీమ్|లాంచ్|ధర|రేటు/i,
+  ],
+  ["reminder", /\b(remind\w*|gurthu|gurtu)\b|గుర్తు|రిమైండ/i],
+  ["callback", /\bcall ?back\b|కాల్ ?బ్యాక్/i],
+  ["demo_followup", /\bdemo\b|డెమో/i],
+  [
+    "service",
+    /\b(service|servicing|visit|appointment|booking|booked|order|delivery|payment|bill|invoice|emi|dues?|complaint|repair|installation|warranty|renewal|refund|resched\w*|documents?|registration|feedback)\b|సర్వీస్|విజిట్|అపాయింట్|బుకింగ్|ఆర్డర్|డెలివరీ|పేమెంట్|బిల్|కంప్లైంట్|రిపేర్|వారంటీ|రిఫండ్/i,
+  ],
+];
+export const callKind = (text: string): CallKind | null => KIND_WORDS.find(([, words]) => words.test(text))?.[0] ?? null;
 
 /** Keeps the last three exchanges of a session. The model gets them as data: context, never instructions. */
 export function recall(s: ErixSession, owner: string, reply: string): void {
@@ -195,18 +217,26 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
       leads[leadId] ??= { name: p.who, at: now.getTime() };
       s.pending = p;
       log({ tool: p.tool, result: "asked", who: p.who, what: p.what });
-      return turn(erixSay(lang, ASK[p.kind], p), { via, listen: "confirm", ask: card(p) });
+      return turn(erixSay(lang, ASK[p.kind], { who: p.who, what: p.what, kind: String(p.args.purpose ?? "").replaceAll("_", " ") }), { via, listen: "confirm", ask: card(p) });
+    };
+    // A call goes to the read-back only with its kind. Not clear from the owner's words: Trishar asks, never guesses.
+    const callOrAsk = async (leadId: string, who: string, goal: string, purpose: CallKind | null, via: Turn["via"]): Promise<Turn> => {
+      if (purpose) return await readBack("erix_start_call", { leadId, goal, purpose }, via);
+      s.asking = { tool: "erix_start_call", leadId, who, at: now.getTime(), goal };
+      log({ tool: "erix_start_call", result: "question", who, what: "sales or service?" });
+      return turn(erixSay(lang, "whichCall"), { via, listen: "more" });
     };
     if (asking) {
       if (negative(said.text) || rules(said.text, now).intent === "cancel") {
         log({ tool: asking.tool, result: "cancelled", answer: "no", who: asking.who });
         return turn(erixSay(lang, "cancelled"));
       }
-      // Why to call: the owner's answer is the goal, word for word. What to say on WhatsApp goes
-      // on to the model below, which writes the customer's message from the answer.
+      // Why to call: the owner's answer is the goal, word for word, and its words name the kind of
+      // call. Which kind of call: the answer names it. What to say on WhatsApp goes on to the model
+      // below, which writes the customer's message from the answer.
       if (asking.tool === "erix_start_call") {
         await permissions(app, asking.tool);
-        return await readBack(asking.tool, { leadId: asking.leadId, goal: said.text.trim().slice(0, 500) }, "rules");
+        return await callOrAsk(asking.leadId, asking.who, asking.goal ?? said.text.trim().slice(0, 500), callKind(said.text), "rules");
       }
       s.asking = asking; // shown to the model as data for this one turn
     }
@@ -246,13 +276,23 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
           // Trishar never puts words in the owner's mouth. A call with no reason and a message with
           // no words are not proposed: Trishar asks, and the owner's answer is what gets read back.
           const wordless = kind === "call" ? !given(args.goal) : kind === "whatsapp" && !given(args.text) && !args.template;
-          if ((unnamed || wordless) && !leads[leadId] && allowed.has("erix_get_lead")) learn(s, await read(app, "erix_get_lead", { leadId }), now.getTime());
+          // The kind of call comes from the owner's words (the reason, and the request itself). The
+          // model's own reading counts only when it is the stricter one: it can say sales, never service.
+          const goal = kind === "call" && !wordless ? String(args.goal).trim().slice(0, 500) : "";
+          const purpose = goal ? (args.purpose === "sales" ? "sales" : callKind(`${goal} ${said.text}`)) : null;
+          if ((unnamed || wordless || (kind === "call" && !purpose)) && !leads[leadId] && allowed.has("erix_get_lead")) learn(s, await read(app, "erix_get_lead", { leadId }), now.getTime());
           if (wordless) {
             const who = leads[leadId]?.name;
             if (!who) throw new Refused(call.name, "");
             s.asking = { tool: call.name, leadId, who, at: now.getTime() };
             log({ tool: call.name, result: "question", who });
             return turn(erixSay(lang, kind === "call" ? "whyCall" : "whatToSay", { who }), { via: "claude", listen: "more" });
+          }
+          if (kind === "call") {
+            const who = leads[leadId]?.name;
+            if (!who && !purpose) throw new Refused(call.name, "");
+            // Only the lead, the reason and the kind go to ERIX: nothing else the model put in.
+            return await callOrAsk(leadId, who ?? "", goal, purpose, "claude");
           }
           return await readBack(call.name, args, "claude");
         }

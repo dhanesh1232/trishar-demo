@@ -10,6 +10,8 @@ import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } fr
 
 type Args = Record<string, unknown>;
 const ALL = ["crm:read", "crm:write", "whatsapp:send", "voice:call"];
+// ERIX's kinds of call, as its erix_start_call lists them.
+const PURPOSES = ["service", "reminder", "callback", "demo_followup", "sales"];
 // The permission each tool needs; null is always there.
 const SCOPE: Record<string, string | null> = {
   erix_whoami: null,
@@ -143,6 +145,9 @@ export async function startFakeErix(): Promise<FakeErix> {
       case "erix_start_call": {
         if (!lead) return missing();
         const { confirmToken, ...rest } = args;
+        // As ERIX: a call with no kind is refused, never filed under service.
+        if (name === "erix_start_call" && !PURPOSES.includes(String(rest.purpose)))
+          return no(`Say what kind of call this is: purpose must be one of ${PURPOSES.join(", ")}. A call that offers or sells something is "sales". If the user did not make it clear, ask them; do not guess.`);
         const key = stable(name, rest);
         if (confirmToken === undefined) {
           const token = `ct_${randomUUID()}`;
@@ -151,7 +156,7 @@ export async function startFakeErix(): Promise<FakeErix> {
           return ok(
             name === "erix_send_whatsapp"
               ? { ...shared, kind: rest.template ? "template" : "text", message: String(rest.text ?? "[template]") }
-              : { ...shared, purpose: String(rest.purpose ?? "service"), goal: String(rest.goal ?? ""), callingHoursOpen: true },
+              : { ...shared, purpose: String(rest.purpose), goal: String(rest.goal ?? ""), callingHoursOpen: true },
           );
         }
         const bound = previews.get(String(confirmToken));

@@ -32,6 +32,7 @@ const Preview = z.looseObject({
   confirmToken: z.string().min(1),
   message: z.string().optional(),
   goal: z.string().optional(),
+  purpose: z.string().optional(),
   callingHoursOpen: z.boolean().optional(),
 });
 const DONE: Record<Kind, string> = { whatsapp: "sent", call: "queued", note: "saved", stage: "moved" };
@@ -53,6 +54,8 @@ export async function propose(app: Connector, tool: string, args: Args, who: str
   const preview = Preview.safeParse(await read(app, tool, args));
   if (!preview.success) throw new Refused(tool, ""); // not a preview: never treat it as one
   const p = preview.data;
+  // The kind of call ERIX will place must be the one that is read back: a sales call is never placed as another kind.
+  if (kind === "call" && p.purpose !== args.purpose) throw new Refused(tool, "");
   if (kind === "call" && p.callingHoursOpen === false) return { closed: p.to.name };
   return { tool, kind, args, confirmToken: p.confirmToken, who: p.to.name, what: (kind === "call" ? p.goal : p.message) ?? "", at: now };
 }
