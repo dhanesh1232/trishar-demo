@@ -6,12 +6,12 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { record, recent, type Did } from "./activity.ts";
-import { askClaude, claudeOn, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./brain.ts";
+import { askClaude, claudeOn, fast, namesReady, naming, needsClaude, neutral, rules, spokenNames, understand, wantsConnect, type Understood } from "./brain.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
 import { demoCheck } from "./demo-check.ts";
 import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
-import { callCheck, erixFailed, erixPeople, erixTurn, recall, type ErixSession, type Turn } from "./guard.ts";
+import { awaited, callCheck, erixFailed, erixPeople, erixTurn, recall, type ErixSession, type Turn } from "./guard.ts";
 import { cost, Limits } from "./limits.ts";
 import { whoami } from "./mark.ts";
 import {
@@ -88,6 +88,12 @@ const erix = new ErixConnector({ apiBase: process.env.ERIX_API_BASE, connectUi: 
 const ERIX_REMOTE = process.env.TRISHAR_ERIX_REMOTE === "true";
 const SID = /^[0-9a-f]{32}$/;
 let listenPort = PORT; // the real port once listening
+// Writing lead names in Telugu script asks Claude: it stops at the spend cap and its cost counts.
+naming.allowed = () => !limits.capped();
+naming.spent = (t) => limits.spend(cost.claude(t.input, t.output));
+// The Telugu voice reads a lead's name from Telugu script; the screen keeps ERIX's spelling.
+// Waits a moment for a name that is being written right now, never longer.
+const forVoice = async (speech: string, lang: Lang) => (lang === "te" ? (await namesReady(800), spokenNames(speech)) : speech);
 // From this machine itself: a loopback socket, a loopback Host, and none of the headers a
 // tunnel or proxy adds (cloudflared also connects from 127.0.0.1).
 const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
@@ -131,7 +137,11 @@ app.get("/api/pending", async (c) => {
   let unreachable = false;
   if (fromErix) {
     try {
-      list = await erixPeople(erix, {}, now);
+      // With the page's session, the leads on this list are known to it: no search before "message Ravi".
+      const sid = c.req.header("x-session") ?? "";
+      const s: Sess | undefined = SID.test(sid) ? (sessions.get(sid) ?? {}) : undefined;
+      list = await erixPeople(erix, s ? (s.erix ??= {}) : {}, now);
+      if (s) remember(sid, s);
     } catch {
       list = []; // the ERIX card says why; demo customers are never shown as ERIX's
       unreachable = true;
@@ -248,8 +258,9 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   if (timedOut && !(withErix && s.erix?.pending)) return fail(c, 409, "Nothing was waiting for an answer.", "NOTHING_WAITING");
   const answer = async (): Promise<{ status: 200 | 409 | 500; body: object }> => {
     const from = Date.now();
-    // "ok" or "yes" carries no language: keep the one the owner was already using.
-    const lang: Lang = s.lang && (timedOut || neutral(text)) ? s.lang : rules(text, now).lang;
+    // "ok" or "yes" carries no language, and neither does the answer to "why should I call?":
+    // keep the one the owner was already using.
+    const lang: Lang = s.lang && (timedOut || neutral(text) || s.erix?.asking) ? s.lang : rules(text, now).lang;
     const note = (did: Did) => record(ACTIVITY, text || "(no answer)", did, now);
     const fixed = (key: string, more: Partial<Turn> = {}): Turn => ({ reply: erixSay(lang, key), lang, via: "rules", listen: null, tokens: { input: 0, output: 0 }, ...more });
     let t: Turn | null = null; // ERIX's answer to this turn, when it has one
@@ -268,7 +279,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         const quick = timedOut ? null : fast(text, now);
         // Trishar's own flow keeps the clear list and reminder phrases, and a reminder that is
         // waiting for its yes. Without Claude it keeps everything, read by the keyword rules.
-        const mine = !timedOut && !s.erix?.pending && Boolean(s.proposal || quick || capped || !claudeOn);
+        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || quick || capped || !claudeOn);
         if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped, note);
         if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
         if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
@@ -312,7 +323,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
 
     let speechId: string | null = null;
     if (voiceOn && !capped && reply.speech) {
-      speechId = startSpeech(reply.speech, said);
+      speechId = startSpeech(await forVoice(reply.speech, said), said);
       limits.spend(cost.tts(reply.speech.length, voice.model));
     }
     const body = {
@@ -544,7 +555,7 @@ app.get("/api/erix/call", async (c) => {
     recall(s.erix, "", t.reply.display);
     let speechId: string | null = null;
     if (voiceOn && !limits.capped()) {
-      speechId = startSpeech(t.reply.speech, lang);
+      speechId = startSpeech(await forVoice(t.reply.speech, lang), lang);
       limits.spend(cost.tts(t.reply.speech.length, voice.model));
     }
     return c.json({
@@ -560,7 +571,10 @@ app.get("/api/erix/call", async (c) => {
 // TRISHAR_ERIX_REMOTE says, only a request from this machine itself is accepted.
 const notice = (text: string, ok: boolean) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trishar and ERIX</title>
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;font:16px/1.5 Inter,system-ui,sans-serif;background:#f6f6f3;color:#15201c}main{max-width:420px;margin:24px;padding:24px;background:#fff;border-radius:14px;box-shadow:0 1px 2px rgb(15 23 20/6%),0 6px 16px rgb(15 23 20/8%)}b{display:block;margin-bottom:8px;color:${ok ? "#1d7a45" : "#b42318"}}a{display:inline-block;margin-top:16px;color:#0a7768}@media(prefers-color-scheme:dark){body{background:#0f1412;color:#e9eeeb}main{background:#171d1b}b{color:${ok ? "#4cc583" : "#ff8a80"}}a{color:#2bb39f}}</style>
-<main><b>${ok ? "ERIX connected ✓" : "ERIX is not connected"}</b>${text}<br><a href="/">Back to Trishar</a></main>`;
+<main><b>${ok ? "ERIX connected ✓" : "ERIX is not connected"}</b>${text}<br><a href="/">Back to Trishar</a></main>${
+  // Connected: back to Trishar without a tap. The tab Trishar opened closes itself; one that cannot goes to the page.
+  ok ? '<script>setTimeout(function(){window.close();setTimeout(function(){location.replace("/")},300)},1500)</script>' : ""
+}`;
 app.get("/erix/callback", async (c) => {
   c.header("cache-control", "no-store");
   c.header("referrer-policy", "no-referrer");
@@ -569,7 +583,7 @@ app.get("/erix/callback", async (c) => {
     await erix.finish(new URL(c.req.url).searchParams);
     record(ACTIVITY, "Connect ERIX", { tool: "connect", result: "done" }, new Date());
     console.log("erix: connected");
-    return c.html(notice("You can close this tab and go back to Trishar.", true));
+    return c.html(notice("Taking you back to Trishar…", true));
   } catch (err) {
     console.error(`erix: sign-in ${err instanceof ConnectError ? err.code : err instanceof AppError ? `HTTP ${err.status}` : "failed"}`);
     return c.html(notice(err instanceof ConnectError ? err.message : "ERIX did not answer, so nothing was connected. Press Connect ERIX to try again.", false), 400);

@@ -6,7 +6,8 @@ import { dirname } from "node:path";
 
 export type Did = {
   tool: string; // an ERIX tool, or "connect" / "disconnect"
-  result: "read" | "asked" | "done" | "cancelled" | "not_permitted" | "refused" | "failed";
+  // "question": Trishar asked the owner why to call or what to say, and proposed nothing yet.
+  result: "read" | "question" | "asked" | "done" | "cancelled" | "not_permitted" | "refused" | "failed";
   answer?: "yes" | "no" | "timeout"; // what the owner said to a read-back
   who?: string; // the lead
   what?: string; // the message, goal, note or stage; for a refusal, ERIX's sentence

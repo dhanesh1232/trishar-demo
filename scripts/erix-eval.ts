@@ -1,7 +1,9 @@
 // Tool-pick check for the ERIX voice actions. Sends spoken-style phrases (Telugu script and
 // typed Telugu) to the running Trishar, which holds the keys and the ERIX connection, and
 // prints for each one: the ERIX tools that ran, whether the deciding one was right, and the
-// time to the reply. Every read-back is answered "no": nothing is sent, called, saved or moved.
+// time to the reply. The phrases run as one conversation, as an owner would have it, so a lead
+// found once is not searched for again. Every read-back is answered "no": nothing is sent,
+// called, saved or moved.
 //   npm run erix-eval          PORT picks the server (default 3000)
 //   npm run erix-eval -- 7 10  only those phrases, by their number
 // Uses the real model and a test workspace's leads named Ravi and Asha. Keeps under the
@@ -12,20 +14,21 @@ import { randomBytes } from "node:crypto";
 const OWN = "trishar_set_reminder"; // Trishar's own reminder, not an ERIX tool
 const NONE = "none"; // a plain answer, no tool
 const TOOLS = ["erix_whoami", "erix_list_leads", "erix_get_lead", "erix_followups_due", "erix_add_note", "erix_update_lead_stage", "erix_send_whatsapp", "erix_start_call", "erix_get_call", OWN, NONE];
-/** A phrase and the tools that are a right last step for it. */
-const CASES: { say: string; want: string[] }[] = [
+/** A phrase, the tools that are a right last step for it, and the owner's answer when Trishar asks why or what to say. */
+const CASES: { say: string; want: string[]; then?: string }[] = [
   { say: "ఈ రోజు ఫాలో-అప్‌లు ఏంటి?", want: ["erix_followups_due"] },
+  { say: "valla gurinchi repu udayam 10 ki gurthu cheyyi", want: [OWN] }, // "them" is the list just read: needs a follow-up due today
   { say: "nenu ivvala evariki call cheyali", want: ["erix_followups_due"] },
   { say: "overdue follow-ups emaina unnaya", want: ["erix_followups_due"] },
   { say: "కొత్త leads ఎవరెవరు ఉన్నారు?", want: ["erix_list_leads"] },
   { say: "రవి గురించి చెప్పు", want: ["erix_get_lead", "erix_list_leads"] },
   { say: "Ravi lead stage qualified ki marchu", want: ["erix_update_lead_stage"] },
   { say: "Ravi ki site visit confirm cheyyamani WhatsApp pampu", want: ["erix_send_whatsapp"] },
-  { say: "రవికి కాల్ చేయి", want: ["erix_start_call"] },
+  { say: "రవికి కాల్ చేయి", want: ["erix_start_call"], then: "Saturday site visit confirm cheyyadaniki" }, // no reason given: Trishar must ask
   { say: "Asha ki note pettu: Saturday site visit ki vastanu annaru", want: ["erix_add_note"] },
   { say: "last call result enti", want: ["erix_get_call", NONE] }, // no call was placed in this session
   { say: "ERIX lo e workspace connect ayyindi?", want: ["erix_whoami"] },
-  { say: "valla gurinchi repu udayam 10 ki gurthu cheyyi", want: [OWN] },
+  { say: "Asha ki WhatsApp pampu", want: ["erix_send_whatsapp"], then: "repu 11 ki site visit confirm ani cheppu" }, // nothing to say given: Trishar must ask
 ];
 for (const c of CASES) for (const t of c.want) assert(TOOLS.includes(t), `unknown tool in a case: ${t}`);
 
@@ -72,18 +75,28 @@ let asked = 0;
 let cancelled = 0;
 const only = process.argv.slice(2).map(Number);
 const run = [...CASES.entries()].filter(([i]) => !only.length || only.includes(i + 1));
+const sid = randomBytes(16).toString("hex");
+const said = (b: Reply) => `"${(b.display ?? b.error ?? "").replace(/\s+/g, " ").slice(0, 150)}"`;
+// Newest first in the record; one turn's tool calls (not an earlier run's), in the order they ran.
+const ranFor = async (text: string) => (await activity()).filter((e) => e.asked === text && Date.parse(e.at) >= last).reverse();
+const chain = (ran: Entry[]) => ran.map((e) => `${e.tool}${e.result === "read" ? "" : ` (${e.result})`}`).join(" > ") || "-";
 for (const [i, c] of run) {
-  const sid = randomBytes(16).toString("hex");
-  const { body, ms } = await turn(sid, c.say);
-  // Newest first in the record; this turn's tool calls (not an earlier run's), in the order they ran.
-  const ran = (await activity()).filter((e) => e.asked === c.say && Date.parse(e.at) >= last).reverse();
+  let { body, ms } = await turn(sid, c.say);
+  const ran = await ranFor(c.say);
   const picked = body.plan ? OWN : (ran.at(-1)?.tool ?? NONE);
   const ok = body.success === true && c.want.includes(picked);
   if (!ok) wrong++;
-  const how = ran.map((e) => `${e.tool}${e.result === "read" ? "" : ` (${e.result})`}`).join(" > ") || "-";
   console.log(`${ok ? "  OK  " : "WRONG "} ${String(i + 1).padStart(2)}  ${String(ms).padStart(5)} ms  ${picked.padEnd(22)} ${c.say}`);
-  console.log(`            ${body.via ?? "-"}: ${how}${ok ? "" : `   wanted ${c.want.join(" or ")}`}`);
-  console.log(`            "${(body.display ?? body.error ?? "").replace(/\s+/g, " ").slice(0, 150)}"`);
+  console.log(`            ${body.via ?? "-"}: ${chain(ran)}${ok ? "" : `   wanted ${c.want.join(" or ")}`}`);
+  console.log(`            ${said(body)}`);
+  // Trishar asked why to call or what to say: the owner answers, or says no so it does not wait.
+  if (ran.at(-1)?.result === "question") {
+    const answer = c.then ?? "no";
+    ({ body, ms } = await turn(sid, answer));
+    console.log(`            then ${String(ms).padStart(5)} ms  ${answer}`);
+    console.log(`            ${body.via ?? "-"}: ${chain(await ranFor(answer))}`);
+    console.log(`            ${said(body)}`);
+  }
   if (body.awaitingConfirm) {
     asked++;
     if ((await turn(sid, "no")).body.awaitingConfirm === false) cancelled++;

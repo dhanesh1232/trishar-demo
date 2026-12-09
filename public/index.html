@@ -726,7 +726,7 @@
     }
     async function loadPending() {
       try {
-        const { pending, source, unreachable } = await api("/api/pending");
+        const { pending, source, unreachable } = await api("/api/pending", { headers: { "x-session": sid } });
         $("pcount").textContent = pending.length;
         $("psource").hidden = source !== "erix";
         $("pending").replaceChildren(...pending.map((p) => {
@@ -849,7 +849,7 @@
       erix_list_leads: "Read leads", erix_get_lead: "Read a lead", erix_followups_due: "Read follow-ups", erix_whoami: "Read workspace",
       erix_get_call: "Call result", connect: "ERIX connected", disconnect: "ERIX disconnected", erix: "ERIX",
     };
-    const RESULTS = { read: "Read", asked: "Asked you", done: "Done", cancelled: "Cancelled", not_permitted: "Not permitted", refused: "ERIX said no", failed: "Failed" };
+    const RESULTS = { read: "Read", question: "Asked you for the words", asked: "Asked you", done: "Done", cancelled: "Cancelled", not_permitted: "Not permitted", refused: "ERIX said no", failed: "Failed" };
     async function loadActivity() {
       let a;
       try {

@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { rules } from "../src/brain.ts";
 
-export type Mode = "ok" | "500" | "hang" | "empty";
+export type Mode = "ok" | "500" | "hang" | "empty" | "drop-once"; // drop-once: the next call loses its connection, then all is well
 /** One step of "Claude" in an ERIX turn: call a tool, or say the reply. */
 export type Step = { tool: string; args?: Record<string, unknown> } | { text: string };
 export type Fake = {
@@ -14,6 +14,8 @@ export type Fake = {
   script: Step[]; // the next ERIX steps, in order; after them it says "Okay."
   asked: { tools: string[]; last: string }[]; // each ERIX step: the tools it was offered and the newest message it got
   explain: { kind: "daily_limit" | "reply_window" | "other"; telugu: string }; // its reading of a refusal sentence
+  telugu: Record<string, string>; // lead names as "Claude" writes them in Telugu script
+  spoken: string[]; // every text the voice was asked to say
   close: () => Promise<void>;
 };
 
@@ -31,6 +33,8 @@ export async function startFake(): Promise<Fake> {
     script: [],
     asked: [],
     explain: { kind: "other", telugu: "ERIX ఇది చేయలేదు." },
+    telugu: { "Ravi Kumar": "రవి కుమార్", "Asha Rao": "ఆశా రావు", "Imran Shaikh": "ఇమ్రాన్ షేక్" },
+    spoken: [],
   } as unknown as Fake;
   const server = createServer(async (req, res) => {
     const raw = await body(req);
@@ -38,6 +42,7 @@ export async function startFake(): Promise<Fake> {
     fake.calls[service]++;
     const mode = fake.mode[service];
     if (mode === "hang") return; // never answers; the caller's timeout must fire
+    if (mode === "drop-once") return (fake.mode[service] = "ok"), void req.socket.destroy();
     if (mode === "500") return res.writeHead(500, { "content-type": "application/json" }).end('{"error":{"message":"Ramesh upstream boom"}}');
     if (service === "stt") {
       // A clip whose bytes start with "say:" is heard as the rest of it.
@@ -46,6 +51,7 @@ export async function startFake(): Promise<Fake> {
       return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ transcript, language_code: "te-IN" }));
     }
     if (service === "tts") {
+      fake.spoken.push(String(JSON.parse(raw.toString("utf8")).text ?? ""));
       res.writeHead(200, { "content-type": "audio/mpeg" });
       if (fake.audio) return res.end(fake.audio);
       for (let i = 0; i < 4; i++) {
@@ -74,6 +80,9 @@ export async function startFake(): Promise<Fake> {
         ? reply([{ type: "text", text: step.text }])
         : reply([{ type: "tool_use", id: `toolu_${fake.asked.length}`, name: step.tool, input: step.args ?? {} }], "tool_use");
     }
+    // Lead names to write in Telugu script.
+    if (String(asked.system).startsWith("You get a JSON list of people's names"))
+      return reply([{ type: "text", text: JSON.stringify({ names: (JSON.parse(asked.messages[0].content) as string[]).map((latin) => ({ latin, telugu: fake.telugu[latin] ?? "" })) }) }]);
     // A refusal sentence from ERIX to read.
     if (String(asked.system).startsWith("You get one sentence from ERIX")) return reply([{ type: "text", text: JSON.stringify(fake.explain) }]);
     // An intent: read the message out of the prompt and answer with the keyword rules.

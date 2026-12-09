@@ -89,7 +89,9 @@ For a local ERIX, set `ERIX_API_BASE` to its API address (`http://127.0.0.1:4000
 
 **Before a demo:** `npm run demo-check` asks the running Trishar and prints, in one look, whether ERIX is connected, the workspace, the enabled tools, when the token expires, and whether the voice and Claude services answer. `npm run demo-check -- --live` also reads leads and asks ERIX for a WhatsApp preview that is never confirmed, so nothing is sent. The microphone and speaker themselves are checked in the browser.
 
-**Tool picks:** `npm run erix-eval` sends 12 spoken-style phrases (Telugu script and typed Telugu) through the running Trishar with the real model and prints, for each, the ERIX tools that ran, whether the deciding one was right, and the time to the reply. Every read-back is answered "no", so nothing is sent or changed. It expects leads named Ravi and Asha in the connected test workspace. The server log gives the times of a live turn (`turn: heard in … ms, answered in … ms`, `tts: first sound in … ms`), without what was said.
+**The owner's own words:** Trishar never puts words in the owner's mouth. "Call Ravi" with no reason is answered with "ఎందుకు కాల్ చేయాలి?", and the owner's answer, word for word, is the goal that is read back. A WhatsApp with nothing to say is answered with "what should I tell them?". A lead found in a conversation is known to it for 10 minutes, so the next request about that lead needs no new search. On screen a lead's name stays as ERIX spells it; the Telugu voice says it from Telugu script. After "Allow access" the ERIX tab returns to Trishar by itself.
+
+**Tool picks:** `npm run erix-eval` sends 13 spoken-style phrases (Telugu script and typed Telugu), as one conversation, through the running Trishar with the real model and prints, for each, the ERIX tools that ran, whether the deciding one was right, and the time to the reply. Every read-back is answered "no", so nothing is sent or changed. It expects leads named Ravi and Asha in the connected test workspace. The server log gives the times of a live turn (`turn: heard in … ms, answered in … ms`, `tts: first sound in … ms`), without what was said.
 
 ## The screen
 
