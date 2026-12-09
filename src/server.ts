@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { record, recent, type Did } from "./activity.ts";
 import { askClaude, claudeOn, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./brain.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
@@ -26,6 +27,7 @@ const num = (name: string, fallback: number) => {
 const PORT = num("PORT", 3000);
 const STORE_DIR = process.env.STORE_DIR || "store";
 const STORE = `${STORE_DIR}/reminders.json`;
+const ACTIVITY = `${STORE_DIR}/activity.jsonl`; // the owner's record of what Trishar did with ERIX
 const MAX_AUDIO = 5 * 1024 * 1024;
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mpeg"]);
 // A message, or the page saying that nobody answered a read-back in time.
@@ -243,6 +245,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   const answer = async (): Promise<{ status: 200 | 409 | 500; body: object }> => {
     // "ok" or "yes" carries no language: keep the one the owner was already using.
     const lang: Lang = s.lang && (timedOut || neutral(text)) ? s.lang : rules(text, now).lang;
+    const note = (did: Did) => record(ACTIVITY, text || "(no answer)", did, now);
     const fixed = (key: string, more: Partial<Turn> = {}): Turn => ({ reply: erixSay(lang, key), lang, via: "rules", listen: null, tokens: { input: 0, output: 0 }, ...more });
     let t: Turn | null = null; // ERIX's answer to this turn, when it has one
     let connect = false;
@@ -258,14 +261,15 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         // Trishar's own flow keeps the clear list and reminder phrases, and a reminder that is
         // waiting for its yes. Without Claude it keeps everything, read by the keyword rules.
         const mine = !timedOut && !s.erix?.pending && Boolean(s.proposal || quick || capped || !claudeOn);
-        if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped);
+        if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped, note);
         if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
         if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
           people = await erixPeople(erix, (s.erix ??= {}), now);
+          note({ tool: "erix_followups_due", result: "read" });
           t = null;
         }
       } catch (err) {
-        t = await erixFailed(err, lang);
+        t = await erixFailed(err, lang, note);
         if (own?.tokens) (t.tokens.input += own.tokens.input), (t.tokens.output += own.tokens.output); // Claude was used before ERIX failed
       }
     }
@@ -490,8 +494,22 @@ app.post("/api/connections/erix/:action{connect|disconnect}", (c) => {
   if (c.req.param("action") === "connect") return c.json({ success: true, url: erix.connect(`http://127.0.0.1:${listenPort}/erix/callback`) });
   erix.disconnect();
   for (const s of sessions.values()) delete s.erix; // nothing read back before can be confirmed after
+  record(ACTIVITY, "Disconnect (button)", { tool: "disconnect", result: "done" }, new Date());
   console.log("erix: disconnected");
   return c.json({ success: true });
+});
+
+// The owner's record of what Trishar did with ERIX, newest first. It holds lead names and
+// message text, so it is shown only on this computer.
+app.get("/api/activity", (c) => {
+  c.header("cache-control", "no-store");
+  if (!erixOpen(c)) return c.json({ success: true, available: false, entries: [] });
+  try {
+    return c.json({ success: true, available: true, entries: recent(ACTIVITY) });
+  } catch {
+    console.error("activity: unreadable");
+    return fail(c, 500, "Could not read the activity record.", "STORE_READ_FAILED");
+  }
 });
 
 // The result of the call this session started. The page asks every few seconds; `done` comes
@@ -510,7 +528,7 @@ app.get("/api/erix/call", async (c) => {
   busy.add(sid);
   try {
     const lang = s.lang ?? "en";
-    const t = await callCheck(erix, s.erix, lang, now);
+    const t = await callCheck(erix, s.erix, lang, now, (did) => record(ACTIVITY, "(call result)", did, now));
     if (!t) return c.json({ success: true, done: false });
     if (t.tokens.input) limits.spend(cost.claude(t.tokens.input, t.tokens.output));
     recall(s.erix, "", t.reply.display);
@@ -539,6 +557,7 @@ app.get("/erix/callback", async (c) => {
   if (!local(c)) return c.html(notice("Open this on the computer that runs Trishar.", false), 403);
   try {
     await erix.finish(new URL(c.req.url).searchParams);
+    record(ACTIVITY, "Connect ERIX", { tool: "connect", result: "done" }, new Date());
     console.log("erix: connected");
     return c.html(notice("You can close this tab and go back to Trishar.", true));
   } catch (err) {

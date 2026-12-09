@@ -252,6 +252,13 @@
     .erix .cta:disabled { opacity: .6; cursor: default; }
     .erix .quiet { min-height: 40px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--muted); font-size: .8125rem; text-decoration: underline; text-underline-offset: 3px; }
     .erix .warn { margin: 8px 0 0; color: var(--danger); font-size: .8125rem; }
+    /* Activity: what Trishar read or did in ERIX, newest first. The list scrolls inside its card. */
+    #activity { max-height: 264px; overflow-y: auto; overscroll-behavior: contain; }
+    #activity li { align-items: flex-start; gap: 8px; }
+    #activity .what { overflow-wrap: anywhere; color: var(--ink); }
+    #activity .is { flex: none; color: var(--muted); font-size: .75rem; font-weight: 600; line-height: 24px; white-space: nowrap; }
+    #activity .done .is { color: var(--ok); }
+    #activity .not_permitted .is, #activity .refused .is, #activity .failed .is { color: var(--danger); }
     .side-foot { display: flex; justify-content: center; }
     .side-foot button { min-height: 48px; padding: 0 16px; border: 0; background: none; color: var(--muted); font-size: .8125rem; text-decoration: underline; text-underline-offset: 3px; }
     #sheet { width: 100%; max-width: 560px; max-height: 85dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: var(--r) var(--r) 0 0; background: var(--bg); color: var(--text); box-shadow: var(--sh-2); }
@@ -324,6 +331,11 @@
         <h2>Saved reminders <span class="badge" id="count">0</span></h2>
         <ul id="reminders"></ul>
         <p class="empty" id="none">None yet. Ask for the pending list, then set a reminder.</p>
+      </section>
+      <section class="card" id="activity-card" aria-labelledby="activity-title" hidden>
+        <h2 id="activity-title">Activity <span class="badge" id="acount">0</span></h2>
+        <ul id="activity" tabindex="0" aria-label="What Trishar read or did in ERIX, newest first"></ul>
+        <p class="empty" id="anone">Nothing yet. Everything Trishar reads or does in ERIX is listed here.</p>
       </section>
       <footer class="side-foot">
         <button type="button" id="reset">Reset demo</button>
@@ -630,6 +642,7 @@
         clearInterval(callWatch);
         const li = bubble("bot", "");
         show(li, r);
+        loadActivity();
         if (r.speechId) speak(r.speechId, li, andThen(r));
       }, 5000);
     }
@@ -671,6 +684,7 @@
         if (r.notice) bubble("note", r.notice);
         if (r.saved) loadReminders(true);
         if (r.erix?.done) loadErix(); // today's use changed
+        if (!$("erix").hidden) loadActivity();
         if (r.erix?.callId) watchCall();
         if (r.connect) connectErix();
         setState("");
@@ -765,7 +779,7 @@
       $("erix").hidden = !s.available;
       if (!s.available) return s;
       // Follow-ups come from ERIX while it is connected: refresh the list when that changes.
-      if (loadErix.state && s.state !== loadErix.state) loadPending();
+      if (loadErix.state && s.state !== loadErix.state) loadPending(), loadActivity();
       loadErix.state = s.state;
       const pill = $("erix-state");
       pill.className = `pill ${s.state}`;
@@ -828,6 +842,33 @@
       loadErix();
     }
     document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && loadErix());
+
+    // Activity: the owner's record of every ERIX read, read-back, yes, no and refusal.
+    const TOOLS = {
+      erix_send_whatsapp: "WhatsApp", erix_start_call: "Call", erix_add_note: "Note", erix_update_lead_stage: "Stage move",
+      erix_list_leads: "Read leads", erix_get_lead: "Read a lead", erix_followups_due: "Read follow-ups", erix_whoami: "Read workspace",
+      erix_get_call: "Call result", connect: "ERIX connected", disconnect: "ERIX disconnected", erix: "ERIX",
+    };
+    const RESULTS = { read: "Read", asked: "Asked you", done: "Done", cancelled: "Cancelled", not_permitted: "Not permitted", refused: "ERIX said no", failed: "Failed" };
+    async function loadActivity() {
+      let a;
+      try {
+        a = await api("/api/activity");
+      } catch {
+        return; // the card stays as it was
+      }
+      $("activity-card").hidden = !a.available;
+      if (!a.available) return;
+      const time = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+      $("acount").textContent = a.entries.length;
+      $("anone").hidden = a.entries.length > 0;
+      $("activity").replaceChildren(...a.entries.map((e) => {
+        const said = e.answer ? `you said ${e.answer === "timeout" ? "nothing" : e.answer}` : `“${e.asked}”`;
+        const about = el("div", "person", el("b", "", `${TOOLS[e.tool] ?? e.tool}${e.who ? ` · ${e.who}` : ""}`), el("small", "", `${time.format(new Date(e.at))} · ${said}`));
+        if (e.what) about.append(el("small", "what", e.what));
+        return el("li", e.result, about, el("span", "is", RESULTS[e.result] ?? e.result));
+      }));
+    }
 
     function setMic(on) {
       mic.setAttribute("aria-pressed", String(on));
@@ -982,6 +1023,7 @@
       loadPending();
       loadReminders();
       loadErix();
+      loadActivity();
       try {
         const s = await whenReady();
         const banners = [];

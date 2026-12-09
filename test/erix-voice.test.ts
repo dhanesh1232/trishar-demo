@@ -3,7 +3,10 @@
 // without the owner's yes. Strike: the confirm carries exactly what was read back.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { maskPhones } from "../src/activity.ts";
 import { startApp } from "./app.ts";
 import { LEADS, ownerConnects, startFakeErix, type FakeErix } from "./fake-erix.ts";
 import { startFake, type Fake } from "./fake-upstream.ts";
@@ -271,6 +274,44 @@ test("refusals: fixed lines for the daily limit and the 24-hour window, ERIX's o
   assert.equal((await say(sid(), "Send Ravi a WhatsApp message about his visit")).display, "This number is not on the allowed list.");
   assert.equal((await readBack(sid())).display, "ఈ number allowed list లో లేదు. (This number is not on the allowed list.)");
   assert.equal(erix.sent.length, 0);
+});
+
+test("activity: the owner can see what was asked, the tool, the result and the yes or no; never a token or a full phone", async () => {
+  const s = sid();
+  const activity = async (headers: Record<string, string> = {}) => (await fetch(`${app.url}/api/activity`, { headers })).json();
+  const start = (await activity()).entries.length;
+  fake.script = [{ tool: "erix_list_leads", args: { query: "ravi" } }, { tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Hi Ravi" } }];
+  await say(s, "Ravi 98765 43210 ki WhatsApp message pampali");
+  await say(s, "avunu");
+  await readBack(s);
+  await say(s, "vaddu");
+  erix.scopes.delete("voice:call");
+  fake.script = [{ tool: "permission_missing", args: { tool: "erix_start_call" } }];
+  await say(s, "Ravi ki call chesi visit gurinchi matladali");
+
+  const { entries, available } = await activity();
+  assert.equal(available, true);
+  const mine = entries.slice(0, entries.length - start); // newest first
+  assert.deepEqual(
+    mine.map((e: { tool: string; result: string; answer?: string; who?: string }) => [e.tool, e.result, e.answer ?? "", e.who ?? ""]),
+    [
+      ["erix_start_call", "not_permitted", "", ""],
+      ["erix_send_whatsapp", "cancelled", "no", "Ravi Kumar"],
+      ["erix_send_whatsapp", "asked", "", "Ravi Kumar"],
+      ["erix_send_whatsapp", "done", "yes", "Ravi Kumar"],
+      ["erix_send_whatsapp", "asked", "", "Ravi Kumar"],
+      ["erix_list_leads", "read", "", ""],
+    ],
+  );
+  assert.equal(mine[3].what, "Hi Ravi");
+  assert.equal(mine.at(-1).asked, "Ravi •••210 ki WhatsApp message pampali", "a phone number the owner said is kept only as its last digits");
+  assert.equal(maskPhones("call +91 98765-43210 at 10"), "call •••210 at 10");
+
+  const file = join(app.store, "activity.jsonl");
+  assert.equal(statSync(file).mode & 0o777, 0o600, "only this user can read the record");
+  assert.doesNotMatch(readFileSync(file, "utf8"), /ct_[0-9a-f]|erixmcp_|9876543210|98765 43210/);
+  assert.doesNotMatch(app.logs(), /98765|Hi Ravi/, "what was said stays out of the logs");
+  assert.deepEqual(await activity(TUNNEL), { success: true, available: false, entries: [] }, "the record is shown only on this computer");
 });
 
 test("24-hour window: the owner names a template next, and Trishar knows which lead it is for", async () => {

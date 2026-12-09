@@ -2,6 +2,7 @@
 // switched on there (the tools ERIX lists for this turn), and anything that sends, calls or
 // changes something runs only after the owner's own yes in this session. The model proposes
 // tools and words; this file decides what happens.
+import type { Did } from "./activity.ts";
 import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, negative, REMINDER_TOOL, rules, sendWord } from "./brain.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "./connectors/base.ts";
 import { erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
@@ -40,7 +41,22 @@ export type Turn = {
 export type Said = { text: string } | { timeout: true };
 
 /** ERIX does not list this tool for the owner right now: the permission is off. */
-export class NotAllowed extends Error {}
+export class NotAllowed extends Error {
+  tool: string;
+  constructor(tool: string) {
+    super(`${tool} is not listed`);
+    this.tool = tool;
+  }
+}
+/** Writes one line of the owner's activity record. */
+export type Log = (did: Did) => void;
+// What went wrong, for the record: which tool, and ERIX's sentence when it gave one.
+const failure = (err: unknown): Did =>
+  err instanceof NotAllowed
+    ? { tool: err.tool, result: "not_permitted" }
+    : err instanceof Refused
+      ? { tool: err.tool, result: "refused", what: err.sentence || undefined }
+      : { tool: "erix", result: "failed" };
 
 const ASK: Record<Kind, string> = { whatsapp: "askWhatsapp", call: "askCall", note: "askNote", stage: "askStage" };
 const SENT: Record<Kind, string> = { whatsapp: "sentWhatsapp", call: "sentCall", note: "sentNote", stage: "sentStage" };
@@ -62,7 +78,7 @@ export function recall(s: ErixSession, owner: string, reply: string): void {
 /** The tools ERIX lists right now, by name: this turn's permissions. */
 async function permissions(app: Connector, need?: string) {
   const tools = (await app.tools()).filter((t) => MARK.has(t.name) || t.name in STRIKE);
-  if (need && !tools.some((t) => t.name === need)) throw new NotAllowed();
+  if (need && !tools.some((t) => t.name === need)) throw new NotAllowed(need);
   return tools;
 }
 
@@ -108,31 +124,38 @@ async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["
  * One turn with ERIX connected. `claude` is false when the spend cap is reached.
  * Never throws for something ERIX or Claude did: the owner always gets a spoken line.
  */
-export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang: Lang, now: Date, claude: boolean): Promise<Turn> {
+export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang: Lang, now: Date, claude: boolean, log: Log): Promise<Turn> {
   const tokens = { input: 0, output: 0 };
   const turn = (reply: Reply, more: Partial<Turn> = {}): Turn => ({ reply, lang, via: "rules", listen: null, tokens, ...more });
+  let yes = false; // the owner said yes in this turn
   try {
     const waiting = s.pending;
     if (waiting) {
+      const about = { tool: waiting.tool, who: waiting.who, what: waiting.what };
       if ("timeout" in said) {
         delete s.pending;
+        log({ ...about, result: "cancelled", answer: "timeout" });
         return turn(erixSay(lang, "timeout"));
       }
       const answer = await answerOf(said.text, now, claude, tokens);
       if (now.getTime() - waiting.at > ANSWER_MS) {
         delete s.pending; // too old to act on; anything but a yes or no is a new request
+        log({ ...about, result: "cancelled", answer: "timeout" });
         if (answer !== "other") return turn(erixSay(lang, "late"));
       } else if (answer === "no") {
         delete s.pending;
+        log({ ...about, result: "cancelled", answer: "no" });
         return turn(erixSay(lang, "cancelled"));
       } else if (answer === "other") {
         return turn(erixSay(lang, "askAgain"), { listen: "confirm", ask: card(waiting) });
       } else {
         delete s.pending; // one yes, one action: a failure never leaves it open for a second yes
+        yes = true;
         await permissions(app, waiting.tool); // the permission may have been switched off since the read-back
         const did = await carryOut(app, waiting);
         const done = { kind: waiting.kind, who: waiting.who, what: did.what };
         if (did.callId) s.call = { id: did.callId, leadId: String(waiting.args.leadId), who: waiting.who, until: now.getTime() + CALL_WATCH_MS };
+        log({ tool: waiting.tool, result: "done", answer: "yes", who: done.who, what: done.what });
         return turn(erixSay(lang, SENT[waiting.kind], done), { done, callId: did.callId });
       }
     }
@@ -155,8 +178,12 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
             intent: { intent: "set_reminder", date: typeof date === "string" ? date : null, time: typeof time === "string" ? time : null, lang, range: "all" },
           });
         }
-        // permission_missing, or any name ERIX does not list for this owner today.
-        if (!allowed.has(call.name)) throw new NotAllowed();
+        // permission_missing, or any name ERIX does not list for this owner today. The name is the
+        // model's, so only one that looks like an ERIX tool goes into the record.
+        if (!allowed.has(call.name)) {
+          const named = call.name === "permission_missing" ? String(call.args.tool ?? "") : call.name;
+          throw new NotAllowed(/^erix_[a-z_]{1,40}$/.test(named) ? named : "erix");
+        }
         if (call.name in STRIKE) {
           const args = { ...call.args };
           for (const key of HIDDEN_INPUTS) delete args[key]; // only code fills these: the model cannot turn a preview into a send
@@ -166,14 +193,19 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
           const unnamed = STRIKE[call.name] === "note" || STRIKE[call.name] === "stage";
           if (unnamed && !leads[leadId] && allowed.has("erix_get_lead")) Object.assign(leads, names(await read(app, "erix_get_lead", { leadId })));
           const p = await propose(app, call.name, args, leads[leadId] ?? "", now.getTime());
-          if ("closed" in p) return turn(erixSay(lang, "hoursClosed", { who: p.closed }), { via: "claude" });
+          if ("closed" in p) {
+            log({ tool: call.name, result: "cancelled", who: p.closed, what: "Calling hours are closed." });
+            return turn(erixSay(lang, "hoursClosed", { who: p.closed }), { via: "claude" });
+          }
           leads[leadId] ??= p.who;
           s.pending = p;
+          log({ tool: p.tool, result: "asked", who: p.who, what: p.what });
           return turn(erixSay(lang, ASK[p.kind], p), { via: "claude", listen: "confirm", ask: card(p) });
         }
         const data = await read(app, call.name, call.args);
         Object.assign(leads, names(data));
         results.push({ id: call.id, content: wrap(call.name, data) });
+        log({ tool: call.name, result: "read" });
         sawData = true;
       }
       move = await talk.tell(results);
@@ -182,7 +214,9 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
     const text = move.text.slice(0, 400);
     return turn({ display: text, speech: text }, { via: "claude", lang: /[ఀ-౿]/.test(text) ? "te" : "en", listen: sawData || /\?\s*$/.test(text) ? "more" : null });
   } catch (err) {
-    return turn(await problem(err, lang, tokens));
+    const reply = await problem(err, lang, tokens); // rethrows what is not ERIX's doing
+    log({ ...failure(err), ...(yes ? { answer: "yes" as const } : {}) });
+    return turn(reply);
   }
 }
 
@@ -195,16 +229,18 @@ export async function erixPeople(app: Connector, s: ErixSession, now: Date): Pro
 }
 
 /** The spoken line for an ERIX failure outside a turn's own tools. */
-export async function erixFailed(err: unknown, lang: Lang): Promise<Turn> {
+export async function erixFailed(err: unknown, lang: Lang, log: Log): Promise<Turn> {
   const tokens = { input: 0, output: 0 };
-  return { reply: await problem(err, lang, tokens), lang, via: "rules", listen: null, tokens };
+  const reply = await problem(err, lang, tokens);
+  log(failure(err));
+  return { reply, lang, via: "rules", listen: null, tokens };
 }
 
 /**
  * The result of the call Trishar started, once ERIX has one; null while it is still going.
  * With notes allowed, the result is offered as a note: a Strike like any other, waiting for a yes.
  */
-export async function callCheck(app: Connector, s: ErixSession, lang: Lang, now: Date): Promise<Turn | null> {
+export async function callCheck(app: Connector, s: ErixSession, lang: Lang, now: Date, log: Log): Promise<Turn | null> {
   const call = s.call;
   // While a read-back waits for its answer, the result waits too: a yes must mean one thing.
   if (!call || s.pending) return null;
@@ -219,15 +255,19 @@ export async function callCheck(app: Connector, s: ErixSession, lang: Lang, now:
     if (!ended) return null;
     delete s.call;
     const fill = { who: call.who, what: ended.result };
+    log({ tool: "erix_get_call", result: "read", who: call.who, what: ended.result });
     const tools = await permissions(app);
     if (!tools.some((t) => t.name === "erix_add_note")) return turn(erixSay(lang, "callDone", fill, ended.summary));
     const content = `Call result: ${ended.result}.${ended.summary ? ` ${ended.summary}` : ""}`.slice(0, 5000);
     const p = await propose(app, "erix_add_note", { leadId: call.leadId, content }, call.who, now.getTime());
     if ("closed" in p) return turn(erixSay(lang, "callDone", fill, ended.summary));
     s.pending = p;
+    log({ tool: p.tool, result: "asked", who: p.who, what: p.what });
     return turn(erixSay(lang, "callOver", fill), { listen: "confirm", ask: card(p) });
   } catch (err) {
     delete s.call;
-    return turn(await problem(err, lang, tokens));
+    const reply = await problem(err, lang, tokens);
+    log(failure(err));
+    return turn(reply);
   }
 }
