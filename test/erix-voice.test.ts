@@ -75,6 +75,12 @@ test("connect by voice: the page is told to open ERIX, and only on the computer 
   assert.equal(again.display, "ERIX is connected to Test Homes.");
 });
 
+test("the server listens on IPv4, so ERIX's return to 127.0.0.1 reaches it from a Windows browser too", async () => {
+  const port = new URL(app.url).port;
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/health`)).status, 200);
+  await assert.rejects(fetch(`http://[::1]:${port}/api/health`), "an IPv6 listener is what WSL2 hides from 127.0.0.1");
+});
+
 test("Mark: a read runs without asking, and what ERIX holds reaches the model only as marked data", async () => {
   fake.script = [{ tool: "erix_list_leads", args: { query: "asha" } }, { text: "Asha Rao కి రేపు follow-up ఉంది." }];
   const r = await say(sid(), "Asha gurinchi konchem cheppu");

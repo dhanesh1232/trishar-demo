@@ -591,7 +591,10 @@ app.post("/api/demo-check", async (c) => {
 app.get("/voices", (c) => c.redirect("/voices.html"));
 app.use("/*", serveStatic({ root: "./public" }));
 
-serve({ fetch: app.fetch, port: PORT }, (info) => {
+// IPv4 on purpose. ERIX returns the owner to http://127.0.0.1:<port>/erix/callback, and WSL2
+// passes Windows' 127.0.0.1 only to an IPv4 listener: Node's default ("::") is reachable from
+// a Windows browser as localhost, not as 127.0.0.1.
+serve({ fetch: app.fetch, port: PORT, hostname: "0.0.0.0" }, (info) => {
   listenPort = info.port;
   console.log(`Trishar on http://localhost:${info.port}`);
   console.log(`erix: ${erix.status()} (${erix.apiBase})`);
