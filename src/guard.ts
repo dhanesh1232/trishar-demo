@@ -23,6 +23,7 @@ export type ErixSession = {
   pending?: Pending; // a Strike read back and waiting for the owner's answer
   leads?: Record<string, string>; // lead names by id, as ERIX gave them
   call?: { id: string; leadId: string; who: string; until: number }; // a call Trishar started
+  last?: { id: string; who: string }; // that call once it is no longer followed, so "last call result?" can still be read
   recent?: string[]; // the last few things said, so "send him that template" has something to point at
 };
 export type Card = { kind: Kind; who: string; what: string };
@@ -67,7 +68,7 @@ const card = (p: Pending): Card => ({ kind: p.kind, who: p.who, what: p.what });
 const wrap = (from: string, data: unknown) => `<erix_data from="${from}">${JSON.stringify(data).replaceAll("<", "‹").slice(0, 8000)}</erix_data>`;
 const known = (s: ErixSession) =>
   wrap("leads seen so far", Object.entries(s.leads ?? {}).slice(-30).map(([id, name]) => ({ id, name }))) +
-  (s.call ? `\n${wrap("call in progress", { callId: s.call.id, lead: s.call.who })}` : "") +
+  (s.call ? `\n${wrap("call in progress", { callId: s.call.id, lead: s.call.who })}` : s.last ? `\n${wrap("last call", { callId: s.last.id, lead: s.last.who })}` : "") +
   (s.recent?.length ? `\n${wrap("earlier in this conversation", s.recent)}` : "");
 
 /** Keeps the last three exchanges of a session. The model gets them as data: context, never instructions. */
@@ -154,7 +155,10 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
         await permissions(app, waiting.tool); // the permission may have been switched off since the read-back
         const did = await carryOut(app, waiting);
         const done = { kind: waiting.kind, who: waiting.who, what: did.what };
-        if (did.callId) s.call = { id: did.callId, leadId: String(waiting.args.leadId), who: waiting.who, until: now.getTime() + CALL_WATCH_MS };
+        if (did.callId) {
+          s.call = { id: did.callId, leadId: String(waiting.args.leadId), who: waiting.who, until: now.getTime() + CALL_WATCH_MS };
+          s.last = { id: did.callId, who: waiting.who };
+        }
         log({ tool: waiting.tool, result: "done", answer: "yes", who: done.who, what: done.what });
         return turn(erixSay(lang, SENT[waiting.kind], done), { done, callId: did.callId });
       }

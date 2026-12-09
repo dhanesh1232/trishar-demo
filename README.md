@@ -89,6 +89,8 @@ For a local ERIX, set `ERIX_API_BASE` to its API address (`http://127.0.0.1:4000
 
 **Before a demo:** `npm run demo-check` asks the running Trishar and prints, in one look, whether ERIX is connected, the workspace, the enabled tools, when the token expires, and whether the voice and Claude services answer. `npm run demo-check -- --live` also reads leads and asks ERIX for a WhatsApp preview that is never confirmed, so nothing is sent. The microphone and speaker themselves are checked in the browser.
 
+**Tool picks:** `npm run erix-eval` sends 12 spoken-style phrases (Telugu script and typed Telugu) through the running Trishar with the real model and prints, for each, the ERIX tools that ran, whether the deciding one was right, and the time to the reply. Every read-back is answered "no", so nothing is sent or changed. It expects leads named Ravi and Asha in the connected test workspace. The server log gives the times of a live turn (`turn: heard in … ms, answered in … ms`, `tts: first sound in … ms`), without what was said.
+
 ## The screen
 
 - **Layout.** From 1024 px wide: the conversation (about 640 px) with a side panel of two cards, "Pending follow-ups" (name, Telugu name, the phone's last 4 digits, due date) and "Saved reminders". On a phone: one column; the list button at the bottom right opens both cards as a bottom sheet.
@@ -120,6 +122,7 @@ For a local ERIX, set `ERIX_API_BASE` to its API address (`http://127.0.0.1:4000
 - `src/mark.ts`, `src/guard.ts`, `src/strike.ts`: ERIX reads, the rules for what may run, and the two-step writes.
 - `src/activity.ts`: the owner's local record of what Trishar did with ERIX.
 - `src/demo-check.ts`, `scripts/demo-check.ts`: the pre-demo check and its command.
+- `scripts/erix-eval.ts`: the tool-pick check against the running app.
 - `public/index.html`, `public/voices.html`: the two pages.
 - `data/customers.json`: 20 made-up customers with made-up phone numbers; only the last 4 digits ever leave the server. Reminders and the spend total live in `store/` on the Docker volume `store`; `docker compose down -v` clears them.
 

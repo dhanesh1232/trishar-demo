@@ -10,6 +10,7 @@
     "test": "node --test test/*.test.ts",
     "test:browser": "node scripts/browser-check.ts",
     "demo-check": "node scripts/demo-check.ts",
+    "erix-eval": "node scripts/erix-eval.ts",
     "latency": "node scripts/latency.ts",
     "reset": "node scripts/reset.ts"
   },

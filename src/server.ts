@@ -210,6 +210,8 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   let text = "";
   let timedOut = false;
   let voiced = false;
+  const began = Date.now();
+  let heardMs = 0; // speech to text
   if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
     if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing. Please type instead.", "VOICE_OFF");
     if (capped) return fail(c, 400, "Today's spend limit is reached. Please type instead.", "CAPPED");
@@ -229,6 +231,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     }
     if (!text) return fail(c, 422, "I couldn't hear any words. Tap the mic and speak again.", "NO_SPEECH");
     voiced = true;
+    heardMs = Date.now() - began;
   } else {
     const parsed = TurnBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "Please send a message of 1 to 300 characters.", "BAD_TEXT");
@@ -244,6 +247,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   const withErix = open && erix.status() !== "disconnected";
   if (timedOut && !(withErix && s.erix?.pending)) return fail(c, 409, "Nothing was waiting for an answer.", "NOTHING_WAITING");
   const answer = async (): Promise<{ status: 200 | 409 | 500; body: object }> => {
+    const from = Date.now();
     // "ok" or "yes" carries no language: keep the one the owner was already using.
     const lang: Lang = s.lang && (timedOut || neutral(text)) ? s.lang : rules(text, now).lang;
     const note = (did: Did) => record(ACTIVITY, text || "(no answer)", did, now);
@@ -252,7 +256,10 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     let connect = false;
     let people = customers; // who Trishar's own list and reminders are about
     let own: Understood | null = null;
-    if (!timedOut && wantsConnect(text)) {
+    // Connected already, with Claude to answer: "which workspace is connected?" is a question
+    // for ERIX, not a request to sign in again.
+    const asksErix = open && erix.status() === "connected" && claudeOn && !capped;
+    if (!timedOut && wantsConnect(text) && !asksErix) {
       connect = open && erix.status() !== "connected";
       t = fixed(!open ? "laptopOnly" : connect ? "connecting" : "connected");
     } else if (withErix) {
@@ -327,6 +334,8 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       listen: t?.listen ?? null,
       connect,
     };
+    // Times only, for the latency of a live turn: what was said never goes to the log.
+    console.log(`turn: ${voiced ? `heard in ${heardMs} ms, ` : ""}answered in ${Date.now() - from} ms (${body.via})`);
     return { status: 200, body };
   };
 

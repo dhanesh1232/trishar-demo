@@ -67,9 +67,12 @@ test("connect by voice: the page is told to open ERIX, and only on the computer 
   assert.match((await say(s, "Which customers have pending follow-ups?")).display, /Ramesh/);
 
   assert.equal((await ownerConnects(app.url, erix)).status, 200);
-  const again = await say(s, "connect ERIX");
+  // Connected: a phrase with "ERIX" and "connect" may be a question, so ERIX answers it.
+  fake.script = [{ tool: "erix_whoami" }, { text: "ERIX is connected to Test Homes." }];
+  const again = await say(s, "ERIX lo e workspace connect ayyindi?");
   assert.equal(again.connect, false);
-  assert.match(again.display, /already connected/);
+  assert.equal(again.via, "claude");
+  assert.equal(again.display, "ERIX is connected to Test Homes.");
 });
 
 test("Mark: a read runs without asking, and what ERIX holds reaches the model only as marked data", async () => {
@@ -254,6 +257,9 @@ test("Strike: a call starts after yes; its result is spoken and offered as a not
   assert.match((await say(s, "avunu")).display, /note add చేశాను/);
   assert.equal(erix.notes.length, 1);
   assert.equal((await call()).status, 404, "the call is not followed any more");
+  // Its id stays known, so "last call result?" can still be read from ERIX.
+  await say(s, "last call result enti");
+  assert.ok(fake.asked.at(-1)!.last.includes(`<erix_data from="last call">{"callId":"${started.erix.callId}"`));
 });
 
 test("refusals: fixed lines for the daily limit and the 24-hour window, ERIX's own sentence for the rest", async () => {
