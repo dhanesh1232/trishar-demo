@@ -45,6 +45,7 @@ beforeEach(() => {
   erix.scopes = new Set(["crm:read", "crm:write", "whatsapp:send", "voice:call"]);
   erix.refuse = {};
   erix.mode.mcp = "ok";
+  fake.mode.claude = "ok";
   erix.callEndsAfter = 1;
   erix.calls.length = erix.sent.length = erix.notes.length = 0;
 });
@@ -269,6 +270,42 @@ test("refusals: fixed lines for the daily limit and the 24-hour window, ERIX's o
   fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Hi" } }];
   assert.equal((await say(sid(), "Send Ravi a WhatsApp message about his visit")).display, "This number is not on the allowed list.");
   assert.equal((await readBack(sid())).display, "ఈ number allowed list లో లేదు. (This number is not on the allowed list.)");
+  assert.equal(erix.sent.length, 0);
+});
+
+test("24-hour window: the owner names a template next, and Trishar knows which lead it is for", async () => {
+  const s = sid();
+  erix.refuse.erix_send_whatsapp = "The 24-hour reply window is closed. Send an approved template instead.";
+  fake.explain = { kind: "reply_window", telugu: "" };
+  fake.script = [{ tool: "erix_list_leads", args: { query: "ravi" } }, { tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Hi Ravi" } }];
+  assert.match((await say(s, "Ravi ki oka WhatsApp message pampali")).display, /template పేరు చెప్తే అది పంపుతాను/);
+
+  erix.refuse = {};
+  fake.asked.length = 0;
+  fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, template: { name: "visit_reminder" } } }];
+  const asked = await say(s, "visit_reminder template pampali");
+  // The model is told who "the lead" is and what was said, as data.
+  assert.match(fake.asked[0].last, /<erix_data from="leads seen so far">.*Ravi Kumar/);
+  assert.match(fake.asked[0].last, /<erix_data from="earlier in this conversation">.*Owner: Ravi ki oka WhatsApp message pampali.*Trishar: ఈ customer గత 24 గంటల్లో/s);
+  assert.equal(asked.erix.ask.kind, "whatsapp");
+  assert.equal(erix.sent.length, 0);
+  await say(s, "avunu");
+  assert.deepEqual(erix.sent, [{ tool: "erix_send_whatsapp", leadId: RAVI, template: { name: "visit_reminder" } }]);
+});
+
+test("ERIX rate limit, and Claude down: the owner still hears a plain line and sees ERIX's own sentence", async () => {
+  const s = sid();
+  erix.mode.mcp = "429";
+  assert.match((await say(s, "Pending follow-ups ఎవరికి ఉన్నాయి?")).display, /ERIX ఇప్పుడు answer ఇవ్వడం లేదు/);
+  erix.mode.mcp = "ok";
+
+  fake.mode.claude = "500";
+  erix.refuse.erix_followups_due = "ERIX could not read the follow-ups just now.";
+  assert.equal((await say(s, "Pending follow-ups ఎవరికి ఉన్నాయి?")).display, "ERIX ఇది చేయలేదు. (ERIX could not read the follow-ups just now.)", "no translation without Claude: the fixed line, and the sentence on screen");
+  assert.equal((await say(s, "Which customers have pending follow-ups?")).display, "ERIX could not read the follow-ups just now.");
+  erix.refuse = {};
+  const lost = await say(s, "Asha gurinchi konchem cheppu");
+  assert.match(lost.display, /అర్థం కాలేదు, boss/);
   assert.equal(erix.sent.length, 0);
 });
 

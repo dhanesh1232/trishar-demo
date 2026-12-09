@@ -9,7 +9,7 @@ import { askClaude, claudeOn, fast, needsClaude, neutral, rules, understand, wan
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
 import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
-import { callCheck, erixFailed, erixPeople, erixTurn, type ErixSession, type Turn } from "./guard.ts";
+import { callCheck, erixFailed, erixPeople, erixTurn, recall, type ErixSession, type Turn } from "./guard.ts";
 import { cost, Limits } from "./limits.ts";
 import { whoami } from "./mark.ts";
 import {
@@ -295,6 +295,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       }
     }
     s.lang = said;
+    if (withErix && !timedOut) recall((s.erix ??= {}), text, reply.display);
     remember(sid, s);
 
     let speechId: string | null = null;
@@ -512,6 +513,7 @@ app.get("/api/erix/call", async (c) => {
     const t = await callCheck(erix, s.erix, lang, now);
     if (!t) return c.json({ success: true, done: false });
     if (t.tokens.input) limits.spend(cost.claude(t.tokens.input, t.tokens.output));
+    recall(s.erix, "", t.reply.display);
     let speechId: string | null = null;
     if (voiceOn && !limits.capped()) {
       speechId = startSpeech(t.reply.speech, lang);
