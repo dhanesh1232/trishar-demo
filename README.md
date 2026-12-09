@@ -58,6 +58,37 @@ You can narrow the list by day: "రేపటి ఫాలో అప్స్ �
 
 **Reset demo** (the small link under the side panel, or at the bottom of the phone's sheet) clears saved reminders and starts the conversation again; from a terminal, `npm run reset` does the same on the running app, Docker included. The spend total is kept, so a reset never lifts the daily cap.
 
+## ERIX (Connect ERIX)
+
+Trishar can read and act in ERIX, the shop's customer app, once the owner connects it. The code follows the pitch: **Mark** reads (`src/mark.ts`), **Guard** decides what may run (`src/guard.ts`), **Strike** acts (`src/strike.ts`).
+
+**Run it on the laptop.** ERIX is used only for requests that come from the computer running Trishar. Start Trishar with `npm start` and open `http://localhost:3000`. Inside Docker every request looks like it comes from another machine, so with the Docker quick start the ERIX card stays hidden. `TRISHAR_ERIX_REMOTE=true`, and only that value, lets ERIX be used through a tunnel; the server logs a warning while it is on. The sign-in's return address is accepted from this computer only, whatever that setting says.
+
+Optional settings, with their defaults (the live ERIX):
+
+```
+ERIX_API_BASE=https://api.ecodrix.com
+ERIX_CONNECT_UI=https://mcp.ecodrix.com
+TRISHAR_ERIX_REMOTE=false
+```
+
+For a local ERIX, set `ERIX_API_BASE` to its API address (`http://127.0.0.1:4000`) and `ERIX_CONNECT_UI` to its console address.
+
+1. **Connect.** Press **Connect ERIX** in the side panel, or say "Hey Trishar, ERIX connect cheyyi". ERIX opens (after a voice request the browser may ask for one tap first); choose what Trishar may do and press Allow. The card then shows the workspace, each permission as on or off, and today's use. **Disconnect** forgets the connection on this computer. The tokens live in `~/.trishar/connections/erix.json` (readable by this user only), renew by themselves, and are never shown or logged.
+2. **Mark.** Ask "Who needs a follow-up?" or "Asha gurinchi cheppu". Reads run at once and Trishar answers in a sentence or two. While ERIX is connected, the follow-up list and Trishar's own reminders work on ERIX leads; without a connection the demo customers are used.
+3. **Strike.** Ask "Ravi ki visit confirm ani WhatsApp pampu", "Ravi ki call chesi Saturday visit confirm cheyyi", "add a note for Ravi", or "move Ravi to Qualified". Trishar first reads back exactly what will happen ("Ravi Kumar కి ఈ message పంపనా? …") and waits. Say yes (avunu, sare, pampu) or tap **Yes**; say no, or stay silent for 10 seconds, and it is cancelled. After a call starts, Trishar follows it for up to 3 minutes, speaks the result, and offers to save it as a note, which again waits for a yes.
+4. **One tap, whole task.** After a reply that asks or answers, the microphone opens again by itself and closes on silence. It is never always listening.
+
+**Guard, in short.**
+
+- Only the tools ERIX lists for the owner at that moment are offered to Claude. Anything else gets one fixed line: "ERIX లో ఈ permission ఇవ్వలేదు, boss. ERIX settings లో on చేయండి."
+- Nothing is sent, called or changed without the owner's yes in the same session. The confirm sends exactly the arguments that were read back, with ERIX's own confirm token; a token supplied by the model is dropped.
+- Notes, names, customer messages and call summaries from ERIX reach Claude only as marked data. They are never treated as instructions.
+- Four cases have fixed spoken lines: permission off, connection gone ("ERIX connection పోయింది. మళ్ళీ connect చేయండి."), daily limit reached, and WhatsApp's 24-hour window (Trishar offers a template). For anything else the owner sees ERIX's own sentence and hears it translated, with nothing added.
+- The **Activity** card lists every read, read-back, yes, no and refusal, newest first. The record is `store/activity.jsonl` on this computer; a phone number the owner speaks is kept only as its last 3 digits.
+
+**Before a demo:** `npm run demo-check` asks the running Trishar and prints, in one look, whether ERIX is connected, the workspace, the enabled tools, when the token expires, and whether the voice and Claude services answer. `npm run demo-check -- --live` also reads leads and asks ERIX for a WhatsApp preview that is never confirmed, so nothing is sent. The microphone and speaker themselves are checked in the browser.
+
 ## The screen
 
 - **Layout.** From 1024 px wide: the conversation (about 640 px) with a side panel of two cards, "Pending follow-ups" (name, Telugu name, the phone's last 4 digits, due date) and "Saved reminders". On a phone: one column; the list button at the bottom right opens both cards as a bottom sheet.
@@ -85,6 +116,10 @@ You can narrow the list by day: "రేపటి ఫాలో అప్స్ �
 - `src/brain.ts`: keyword rules for clear phrases, Claude for the rest.
 - `src/sarvam.ts`: Sarvam speech. Saaras v4 speech-to-text (auto-detect, plain transcription) and Bulbul text-to-speech (MP3, 24 kHz, pace 1.0, `enable_preprocessing` on).
 - `src/limits.ts`: per-visitor rate limit and the daily spend cap.
+- `src/connectors/base.ts`, `src/connectors/erix.ts`: the small connector interface, and ERIX behind it (sign-in with PKCE, token storage and renewal, the MCP client).
+- `src/mark.ts`, `src/guard.ts`, `src/strike.ts`: ERIX reads, the rules for what may run, and the two-step writes.
+- `src/activity.ts`: the owner's local record of what Trishar did with ERIX.
+- `src/demo-check.ts`, `scripts/demo-check.ts`: the pre-demo check and its command.
 - `public/index.html`, `public/voices.html`: the two pages.
 - `data/customers.json`: 20 made-up customers with made-up phone numbers; only the last 4 digits ever leave the server. Reminders and the spend total live in `store/` on the Docker volume `store`; `docker compose down -v` clears them.
 
@@ -92,7 +127,8 @@ You can narrow the list by day: "రేపటి ఫాలో అప్స్ �
 
 | Check | Command | Latest result |
 |---|---|---|
-| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 28/28 pass |
+| Unit and API tests (fake Sarvam and Claude: failures, timeouts, double taps, yes twice, rate limit, spend cap, keys, logs) | `npm install && npm test` | 59/59 pass |
+| ERIX tests (stand-in ERIX with a real MCP server, scripted Claude: PKCE and state, token renewal, 401 then reconnect, yes / no / silence, tool not listed, marked data, refusals, call result and note, activity record, laptop-only rule, demo-check) | part of `npm test` | 31 of the 59 |
 | Browser checks at 375 px with fake mic input (mic denied, silence, noise, speech, 2-minute talk, retry, Claude hang with filler, autoplay refused, double tap, bottom sheet, masked phone on one line, reset demo, Getting ready on start) | `npm run test:browser` | 16/16 pass, [eval/browser.md](eval/browser.md) |
 | Screenshots: empty, listening, plan and done at 375 and 1440 px, plus the phone bottom sheet | `node scripts/screens.ts shots/after` | `shots/before/`, `shots/after/` |
 | Eval: 15 utterances (5 Telugu, 5 English, 5 mixed), 5 unseen phrasings, 12 date filters (today, tomorrow, overdue, this week in Telugu, English and mixed) | see below | App 15/15, unseen 5/5, filters 12/12; keyword rules alone 15/15, unseen 0/5, filters 12/12, [eval/results.md](eval/results.md) |
@@ -120,8 +156,12 @@ Browsers allow the microphone only on https or localhost. Over your Wi-Fi addres
 
 Voice clips are sent to Sarvam and the text is sent to Anthropic. The demo uses made-up customers only. Do not load real customer data without a DPDP review.
 
+With ERIX connected, what ERIX returns for a request (lead names, notes, call summaries; phone numbers arrive already masked) is sent to Anthropic so Claude can answer. Connect a test workspace only until that review is done. The activity record and the ERIX tokens stay on this computer.
+
 ## Limits
 
 - One shop, no login. Conversations are kept in memory and reset when the server restarts.
-- Reminders are saved, not sent. There is no WhatsApp or SMS.
+- Trishar's own reminders are saved, not sent. WhatsApp messages and calls go out only through a connected ERIX, after a yes.
+- ERIX works only when Trishar runs directly on the laptop (`npm start`), not in Docker and not through a tunnel.
+- A typed read-back has no 10-second limit; it is dropped after 90 seconds. By voice, the browser may ask for one tap before it opens ERIX's sign-in page.
 - Tested in desktop Chromium only. Check iOS Safari and Android Chrome by hand before a demo.

@@ -9,6 +9,7 @@ import { record, recent, type Did } from "./activity.ts";
 import { askClaude, claudeOn, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./brain.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
+import { demoCheck } from "./demo-check.ts";
 import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
 import { callCheck, erixFailed, erixPeople, erixTurn, recall, type ErixSession, type Turn } from "./guard.ts";
 import { cost, Limits } from "./limits.ts";
@@ -564,6 +565,18 @@ app.get("/erix/callback", async (c) => {
     console.error(`erix: sign-in ${err instanceof ConnectError ? err.code : err instanceof AppError ? `HTTP ${err.status}` : "failed"}`);
     return c.html(notice(err instanceof ConnectError ? err.message : "ERIX did not answer, so nothing was connected. Press Connect ERIX to try again.", false), 400);
   }
+});
+
+// The answers for `npm run demo-check`. Only for this computer, whatever TRISHAR_ERIX_REMOTE
+// says: it names the workspace and spends a little on the voice and Claude checks.
+app.post("/api/demo-check", async (c) => {
+  c.header("cache-control", "no-store");
+  if (!SID.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id.", "BAD_SESSION");
+  if (!local(c)) return fail(c, 403, "The demo check runs only on the computer that runs Trishar.", "LOCAL_ONLY");
+  if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
+  if (!ready) return fail(c, 503, "Trishar is getting ready. Try again in a few seconds.", "NOT_READY");
+  const checks = await demoCheck(erix, { live: c.req.query("live") === "1", capped: limits.capped(), spend: (inr) => limits.spend(inr) });
+  return c.json({ success: true, checks });
 });
 
 app.get("/voices", (c) => c.redirect("/voices.html"));

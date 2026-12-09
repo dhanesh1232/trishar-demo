@@ -9,6 +9,7 @@
     "start": "node --env-file-if-exists=.env src/server.ts",
     "test": "node --test test/*.test.ts",
     "test:browser": "node scripts/browser-check.ts",
+    "demo-check": "node scripts/demo-check.ts",
     "latency": "node scripts/latency.ts",
     "reset": "node scripts/reset.ts"
   },

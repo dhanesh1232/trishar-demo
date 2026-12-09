@@ -2,6 +2,7 @@
 // Mark: reads run at once. Guard: only listed tools, and nothing is sent, called or changed
 // without the owner's yes. Strike: the confirm carries exactly what was read back.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -380,6 +381,56 @@ test("follow-ups come from ERIX while it is connected, and Trishar's reminders w
   assert.equal(erix.calls.length, calls);
 });
 
+// `npm run demo-check`, as the founder runs it before going on stage.
+const demoCheck = (args: string[] = [], port = new URL(app.url).port) =>
+  new Promise<{ code: number; out: string }>((resolve) =>
+    execFile(process.execPath, ["scripts/demo-check.ts", ...args], { env: { PATH: process.env.PATH ?? "", PORT: port } }, (err, out) =>
+      resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, out }),
+    ),
+  );
+
+test("demo-check: connection, workspace, tools, token expiry and services in one look; live preview sends nothing", async () => {
+  const ready = await demoCheck();
+  assert.equal(ready.code, 0, ready.out);
+  assert.match(ready.out, /OK\s+ERIX connected\s+yes \(http:\/\/127\.0\.0\.1:\d+\)/);
+  assert.match(ready.out, /OK\s+Workspace\s+Test Homes, as Owner A/);
+  assert.match(ready.out, /OK\s+Enabled tools\s+9: whoami, list_leads, get_lead, followups_due, add_note, update_lead_stage, send_whatsapp, start_call, get_call/);
+  assert.match(ready.out, /OK\s+Token expiry\s+access until \d{1,2}:\d{2} [ap]m IST, renews by itself; sign-in good until about \d{1,2} \w{3}/);
+  assert.match(ready.out, /OK\s+Voice services\s+speech made and heard back as "/);
+  assert.match(ready.out, /OK\s+Claude\s+answered in \d+ ms/);
+  assert.match(ready.out, /--\s+Mic and speaker\s+check in the browser/);
+  assert.match(ready.out, /--\s+Kirana scan\s+not built yet/);
+  assert.match(ready.out, /\nReady\.\n$/);
+  assert.doesNotMatch(ready.out, /erixmcp_|ct_[0-9a-f]/, "no token is printed");
+  assert.equal(erix.sent.length, 0);
+
+  const live = await demoCheck(["--live"]);
+  assert.equal(live.code, 0, live.out);
+  assert.match(live.out, /OK\s+Live: leads\s+3 read; first: Ravi Kumar/);
+  assert.match(live.out, /OK\s+Live: preview\s+WhatsApp to Ravi Kumar: "Trishar live check\. This message was not sent\."/);
+  assert.match(live.out, /OK\s+Live: cancelled\s+no confirm was sent/);
+  assert.equal(erix.sent.length, 0, "the preview is never confirmed");
+  assert.ok(toErix("erix_send_whatsapp").every((c) => c.args.confirmToken === undefined));
+
+  // A permission that is off is said, not failed; a service that is down is a problem.
+  erix.scopes.delete("voice:call");
+  fake.mode.stt = "500";
+  const partly = await demoCheck();
+  assert.equal(partly.code, 1);
+  assert.match(partly.out, /--\s+Switched off\s+voice:call/);
+  assert.match(partly.out, /FAIL\s+Voice services\s+Sarvam did not answer/);
+  assert.match(partly.out, /\n1 problem to fix before the demo\.\n$/);
+  fake.mode.stt = "ok";
+
+  // Only on this computer, and a plain line when Trishar is not running.
+  const far = await fetch(`${app.url}/api/demo-check`, { method: "POST", headers: { "x-session": sid(), ...TUNNEL } });
+  assert.equal(far.status, 403);
+  assert.equal((await fetch(`${app.url}/api/demo-check`, { method: "POST" })).status, 400, "the session header is required");
+  const off = await demoCheck([], "9");
+  assert.equal(off.code, 1);
+  assert.match(off.out, /FAIL\s+Trishar is not answering on port 9\./);
+});
+
 test("ERIX down or disconnected there: a plain spoken line, and no token or phone in the logs", async () => {
   const s = sid();
   erix.mode.mcp = "500";
@@ -393,6 +444,9 @@ test("ERIX down or disconnected there: a plain spoken line, and no token or phon
   assert.equal((await (await fetch(`${app.url}/api/connections/erix`)).json()).state, "reconnect");
   const back = await say(s, "ERIX connect cheyyi");
   assert.equal(back.connect, true, "asking to connect starts a new sign-in");
+  const check = await demoCheck();
+  assert.equal(check.code, 1);
+  assert.match(check.out, /FAIL\s+ERIX connected\s+reconnect needed: press Reconnect ERIX in Trishar/);
 
   assert.doesNotMatch(app.logs(), /erixmcp_|ct_[0-9a-f]|\+•|Ravi|Asha/, "no token, confirm token, phone or lead name in the logs");
 });
