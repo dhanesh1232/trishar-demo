@@ -130,7 +130,7 @@ async function permissions(app: Connector, need?: string) {
  * (permission off, connection gone, daily limit, WhatsApp's 24-hour window). For anything
  * else ERIX's own sentence, which Claude may only translate.
  */
-async function problem(err: unknown, lang: Lang, tokens: Turn["tokens"]): Promise<Reply> {
+async function problem(err: unknown, lang: Lang, tokens: Turn["tokens"], who = ""): Promise<Reply> {
   if (err instanceof NotAllowed) return erixSay(lang, "notPermitted");
   if (err instanceof ReconnectError) return erixSay(lang, "reconnect");
   if (err instanceof AppError) return erixSay(lang, "busy");
@@ -141,6 +141,7 @@ async function problem(err: unknown, lang: Lang, tokens: Turn["tokens"]): Promis
   if (reading) (tokens.input += reading.tokens.input), (tokens.output += reading.tokens.output);
   if (reading?.kind === "daily_limit") return erixSay(lang, "limit", {}, err.sentence);
   if (reading?.kind === "reply_window" && err.tool === "erix_send_whatsapp") return erixSay(lang, "window", {}, err.sentence);
+  if (reading?.kind === "sales_consent" && err.tool === "erix_start_call") return erixSay(lang, "noSalesConsent", { who }, err.sentence);
   if (lang === "te") return reading?.telugu ? { display: `${reading.telugu} (${err.sentence})`, speech: reading.telugu } : erixSay(lang, "refused", {}, err.sentence);
   // Spoken without the parts meant for a program ("Use erix_list_leads to find valid ids.").
   const spoken = err.sentence.split(/(?<=[.!?])\s+/).filter((part) => !/erix_\w+/.test(part)).join(" ");
@@ -171,6 +172,7 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
   const tokens = { input: 0, output: 0 };
   const turn = (reply: Reply, more: Partial<Turn> = {}): Turn => ({ reply, lang, via: "rules", listen: null, tokens, ...more });
   let yes = false; // the owner said yes in this turn
+  let callee = ""; // the lead a read-back was asked for, so a refusal can name them
   try {
     const waiting = s.pending;
     if (waiting) {
@@ -213,7 +215,8 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
     // Read back, and wait for the owner's yes or no.
     const readBack = async (tool: string, args: Record<string, unknown>, via: Turn["via"]): Promise<Turn> => {
       const leadId = String(args.leadId ?? "");
-      const p = await propose(app, tool, args, leads[leadId]?.name ?? "", now.getTime());
+      callee = leads[leadId]?.name ?? "";
+      const p = await propose(app, tool, args, callee, now.getTime());
       if ("closed" in p) {
         log({ tool, result: "cancelled", who: p.closed, what: "Calling hours are closed." });
         return turn(erixSay(lang, "hoursClosed", { who: p.closed }), { via });
@@ -318,7 +321,7 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
     const text = move.text.slice(0, 400);
     return turn({ display: text, speech: text }, { via: "claude", lang: /[ఀ-౿]/.test(text) ? "te" : "en", listen: sawData || /\?\s*$/.test(text) ? "more" : null });
   } catch (err) {
-    const reply = await problem(err, lang, tokens); // rethrows what is not ERIX's doing
+    const reply = await problem(err, lang, tokens, callee); // rethrows what is not ERIX's doing
     log({ ...failure(err), ...(yes ? { answer: "yes" as const } : {}) });
     return turn(reply);
   }

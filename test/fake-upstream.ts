@@ -13,7 +13,7 @@ export type Fake = {
   calls: { stt: number; tts: number; claude: number };
   script: Step[]; // the next ERIX steps, in order; after them it says "Okay."
   asked: { tools: string[]; last: string }[]; // each ERIX step: the tools it was offered and the newest message it got
-  explain: { kind: "daily_limit" | "reply_window" | "other"; telugu: string }; // its reading of a refusal sentence
+  explain: { kind: "daily_limit" | "reply_window" | "sales_consent" | "other"; telugu: string }; // its reading of a refusal sentence
   telugu: Record<string, string>; // lead names as "Claude" writes them in Telugu script
   spoken: string[]; // every text the voice was asked to say
   close: () => Promise<void>;

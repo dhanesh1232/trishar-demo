@@ -204,10 +204,11 @@ const EXPLAIN = `You get one sentence from ERIX, a business app, saying why it r
 kind:
 - daily_limit: it says a daily limit or cap for this app is used up.
 - reply_window: it says WhatsApp's 24-hour reply window is closed.
+- sales_consent: it says a sales call is refused because the contact is not marked as agreeing to calls, or nobody confirmed being responsible for calling them.
 - other: anything else.
 
 telugu: the same sentence as ONE short Telugu sentence for a shop owner. Write Telugu in Telugu script and keep English words (ERIX, WhatsApp, template, lead, call, stage) in Latin letters. Translate only: add no fact, number, promise or advice that is not in the sentence, and leave out tool names.`;
-const Explained = z.object({ kind: z.enum(["daily_limit", "reply_window", "other"]), telugu: z.string() });
+const Explained = z.object({ kind: z.enum(["daily_limit", "reply_window", "sales_consent", "other"]), telugu: z.string() });
 export type Explained = z.infer<typeof Explained> & { tokens: { input: number; output: number } };
 
 /** Reads one refusal sentence from ERIX: which known case it is, and the same sentence in Telugu. Null when Claude cannot say. */

@@ -358,6 +358,19 @@ test("the kind of call: not clear from the owner's words, Trishar asks and never
   assert.equal(callKind("Lakshmi amma tho matladali"), null);
 });
 
+test("a sales call to a lead who has not agreed to calls: one fixed line, and the owner's yes is never asked for", async () => {
+  const s = sid();
+  erix.refuse = { erix_start_call: "ERIX will not place this call: Sales calls need you to confirm you are responsible for calling this person, or the contact must be marked as agreeing to calls (the voice-consent tag). Nobody was called." };
+  fake.explain = { kind: "sales_consent", telugu: "Sales call కి ఈ contact ఒప్పుకోలేదు." };
+  fake.script = [{ tool: "erix_list_leads", args: { query: "ravi" } }, { tool: "erix_start_call", args: { leadId: RAVI, goal: "Diwali discount gurinchi cheppali" } }];
+  const refused = await say(s, "Ravi ki call chesi Diwali discount gurinchi cheppu");
+  assert.match(refused.display, /^Ravi Kumar consent లేదు, sales call చేయలేను\. \(ERIX will not place this call: Sales calls need/);
+  assert.equal(refused.awaitingConfirm, false, "nothing is read back: the owner cannot say yes to it");
+  assert.equal(toErix("erix_start_call").at(-1)!.args.purpose, "sales", "asked as a sales call, never as service to get past the rule");
+  assert.equal(erix.sent.length, 0);
+  assert.match(erixSay("te", "noSalesConsent", { who: "" }).speech, /^ఈ contact consent లేదు/, "a lead Trishar has no name for still gets the fixed line");
+});
+
 test("the result of a call: ERIX's code becomes one fixed Telugu line; an unknown code is shown, not spoken", async () => {
   const place = async () => {
     const s = sid();

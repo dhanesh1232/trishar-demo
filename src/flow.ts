@@ -145,7 +145,8 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
 
 // What Trishar says about ERIX. Fixed lines, built by code: a read-back says exactly what ERIX
 // will send, and the four cases the owner must be able to act on (permission off, connection
-// gone, daily limit, WhatsApp's 24-hour window) never depend on a model's wording.
+// gone, daily limit, WhatsApp's 24-hour window) never depend on a model's wording. The same holds
+// for a sales call to a lead who has not agreed to calls: the owner's yes is not the lead's consent.
 // `who` is a lead's name; `what` is a message, a call's goal, a note, a stage or a result;
 // `kind` is the kind of call (sales, service, ...), as ERIX is told it.
 type ErixFill = { who?: string; what?: string; kind?: string };
@@ -176,6 +177,7 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
     timeout: () => "I didn't hear a yes, so I cancelled. Nothing was done.",
     late: () => "That took too long, so I cancelled it. Please ask me again.",
     hoursClosed: (f) => `Calling hours are closed right now, so I did not call ${f.who}.`,
+    noSalesConsent: (f) => `${f.who || "This contact"} has not agreed to calls, so I can't place a sales call.`,
     callDone: (f) => `Call to ${f.who}: ${f.what}.`,
     callOver: (f) => `Call to ${f.who}: ${f.what}. Shall I add a note?`,
     laptopOnly: () => "ERIX works only on the computer that runs Trishar.",
@@ -207,6 +209,7 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
     timeout: () => "అవును అని వినపడలేదు, అందుకే cancel చేశాను. ఏమీ చేయలేదు.",
     late: () => "చాలా ఆలస్యమైంది, అందుకే cancel చేశాను. మళ్ళీ అడగండి.",
     hoursClosed: (f) => `ఇప్పుడు calling hours close అయ్యాయి, అందుకే ${f.who} కి call చేయలేదు.`,
+    noSalesConsent: (f) => `${f.who || "ఈ contact"} consent లేదు, sales call చేయలేను.`,
     callDone: (f) => `${f.who} call: ${f.what}.`,
     callOver: (f) => `${f.who} call: ${f.what}. Note add చేయనా?`,
     laptopOnly: () => "ERIX, Trishar run అవుతున్న computer లో మాత్రమే పని చేస్తుంది.",
