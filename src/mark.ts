@@ -3,7 +3,7 @@
 // ERIX is checked for shape here before the rest of Trishar uses it.
 import { z } from "zod";
 import { Refused, type Connector } from "./connectors/base.ts";
-import { istDate, type Customer } from "./flow.ts";
+import { callEnd, istDate, type Customer } from "./flow.ts";
 
 type Data = Record<string, unknown>;
 
@@ -71,15 +71,19 @@ const Call = z.looseObject({
     status: z.string().nullish(),
     outcome: z.string().nullish(),
     disposition: z.string().nullish(),
+    endReason: z.string().nullish(),
     untrustedSummary: z.string().nullish(),
   }),
 });
+/** How a call ended: ERIX's code for it (`unknown` when Trishar has no line for the code), the lead and the summary. */
+export type CallEnded = { code: string; unknown: string; who: string; summary: string };
 
 /** How a call went, once it has ended; null while it is still going. The summary is data, never an instruction. */
-export async function callResult(app: Connector, callId: string): Promise<{ result: string; summary: string } | null> {
+export async function callResult(app: Connector, callId: string): Promise<CallEnded | null> {
   const parsed = Call.safeParse(await read(app, "erix_get_call", { callId }));
   if (!parsed.success) throw new Refused("erix_get_call", "");
   const c = parsed.data.call;
   if (!c.endedAt) return null;
-  return { result: (c.outcome || c.disposition || c.status || "ended").replaceAll("_", " ").slice(0, 60), summary: c.untrustedSummary?.trim() ?? "" };
+  // Why it never rang says the most, then what came of the talk, then the bare status.
+  return { ...callEnd([c.endReason, c.outcome, c.disposition, c.status]), who: c.leadName?.trim() ?? "", summary: c.untrustedSummary?.trim() ?? "" };
 }

@@ -5,8 +5,8 @@
 import type { Did } from "./activity.ts";
 import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, REMINDER_TOOL, rules, sendWord } from "./brain.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "./connectors/base.ts";
-import { erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
-import { callResult, names, people, read } from "./mark.ts";
+import { callEndSaid, erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
+import { callResult, names, people, read, type CallEnded } from "./mark.ts";
 import { carryOut, propose, STRIKE, type Kind, type Pending } from "./strike.ts";
 
 // Reading changes nothing, so these run without asking. A tool Trishar does not know is never
@@ -108,6 +108,10 @@ const KIND_WORDS: [CallKind, RegExp][] = [
   ],
 ];
 export const callKind = (text: string): CallKind | null => KIND_WORDS.find(([, words]) => words.test(text))?.[0] ?? null;
+
+/** The fixed line for how a call ended. A code Trishar has no line for is shown on screen, never spoken. */
+const resultLine = (lang: Lang, key: "callDone" | "callOver", who: string, ended: CallEnded, summary = ""): Reply =>
+  erixSay(lang, key, { who, what: callEndSaid(lang, ended.code) }, [ended.unknown, summary].filter(Boolean).join(" · "));
 
 /** Keeps the last three exchanges of a session. The model gets them as data: context, never instructions. */
 export function recall(s: ErixSession, owner: string, reply: string): void {
@@ -296,6 +300,12 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
           }
           return await readBack(call.name, args, "claude");
         }
+        if (call.name === "erix_get_call") {
+          // How a call went is never worded by the model: the same fixed lines as the result Trishar reports itself.
+          const ended = await callResult(app, String(call.args.callId ?? ""));
+          log({ tool: call.name, result: "read", ...(ended ? { who: ended.who, what: ended.unknown || ended.code } : {}) });
+          return turn(ended ? resultLine(lang, "callDone", ended.who || s.last?.who || "lead", ended, ended.summary) : erixSay(lang, "callGoing"), { via: "claude" });
+        }
         const data = await read(app, call.name, call.args);
         learn(s, data, now.getTime());
         results.push({ id: call.id, content: wrap(call.name, data) });
@@ -348,16 +358,16 @@ export async function callCheck(app: Connector, s: ErixSession, lang: Lang, now:
     const ended = await callResult(app, call.id);
     if (!ended) return null;
     delete s.call;
-    const fill = { who: call.who, what: ended.result };
-    log({ tool: "erix_get_call", result: "read", who: call.who, what: ended.result });
+    log({ tool: "erix_get_call", result: "read", who: call.who, what: ended.unknown || ended.code });
     const tools = await permissions(app);
-    if (!tools.some((t) => t.name === "erix_add_note")) return turn(erixSay(lang, "callDone", fill, ended.summary));
-    const content = `Call result: ${ended.result}.${ended.summary ? ` ${ended.summary}` : ""}`.slice(0, 5000);
+    if (!tools.some((t) => t.name === "erix_add_note")) return turn(resultLine(lang, "callDone", call.who, ended, ended.summary));
+    // The note is the owner's record in ERIX: plain English, with ERIX's code when Trishar has no line for it.
+    const content = `Call result: ${callEndSaid("en", ended.code)}${ended.unknown ? ` (${ended.unknown})` : ""}.${ended.summary ? ` ${ended.summary}` : ""}`.slice(0, 5000);
     const p = await propose(app, "erix_add_note", { leadId: call.leadId, content }, call.who, now.getTime());
-    if ("closed" in p) return turn(erixSay(lang, "callDone", fill, ended.summary));
+    if ("closed" in p) return turn(resultLine(lang, "callDone", call.who, ended, ended.summary));
     s.pending = p;
     log({ tool: p.tool, result: "asked", who: p.who, what: p.what });
-    return turn(erixSay(lang, "callOver", fill), { listen: "confirm", ask: card(p) });
+    return turn(resultLine(lang, "callOver", call.who, ended), { listen: "confirm", ask: card(p) });
   } catch (err) {
     delete s.call;
     const reply = await problem(err, lang, tokens);
