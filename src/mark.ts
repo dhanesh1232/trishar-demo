@@ -1,7 +1,18 @@
-// Mark: what Trishar reads from ERIX. Reading changes nothing, so it runs without asking.
-// Every answer from ERIX is checked for shape here before the rest of Trishar uses it.
+// Mark: what Trishar reads from ERIX: who the owner is there, which leads need a follow-up,
+// how a call went. Reading changes nothing, so it runs without asking. Every answer from
+// ERIX is checked for shape here before the rest of Trishar uses it.
 import { z } from "zod";
-import type { Connector } from "./connectors/base.ts";
+import { Refused, type Connector } from "./connectors/base.ts";
+import { istDate, type Customer } from "./flow.ts";
+
+type Data = Record<string, unknown>;
+
+/** One read. Throws Refused when ERIX says no; its sentence goes to the owner, not to code. */
+export async function read(app: Connector, tool: string, args: Data = {}): Promise<Data> {
+  const r = await app.callTool(tool, args);
+  if (r.isError || !r.data) throw new Refused(tool, r.text);
+  return r.data;
+}
 
 const WhoAmI = z.object({
   workspace: z.string(),
@@ -16,4 +27,59 @@ export async function whoami(app: Connector): Promise<WhoAmI | null> {
   const r = await app.callTool("erix_whoami", {});
   const me = r.isError ? null : WhoAmI.safeParse(r.data);
   return me?.success ? me.data : null;
+}
+
+const Lead = z.looseObject({ id: z.string(), name: z.string().nullish(), phone: z.string().nullish(), nextFollowUpAt: z.string().nullish() });
+const DAY_MS = 86_400_000;
+
+// A lead as one of the people Trishar's own lists and reminders work with. The phone stays
+// as ERIX masked it; days are counted in India time, below 0 is overdue.
+function person(lead: z.infer<typeof Lead>, now: Date): Customer {
+  const due = lead.nextFollowUpAt ? new Date(lead.nextFollowUpAt) : null;
+  const days = due && !Number.isNaN(due.getTime()) ? Math.round((Date.parse(istDate(due)) - Date.parse(istDate(now))) / DAY_MS) : 0;
+  const name = lead.name?.trim() || "Lead";
+  return { id: lead.id, name, name_te: name, phone: lead.phone ?? "", followUp: true, dueInDays: days };
+}
+
+/** The leads in an ERIX answer with a follow-up date, as people. */
+export function people(data: Data, now: Date): Customer[] {
+  const leads = z.array(Lead).safeParse(data.leads);
+  return leads.success ? leads.data.map((l) => person(l, now)) : [];
+}
+
+/** Lead names by id, from any answer: a read-back can then say the name, and "message Ravi" needs no new search. */
+export function names(data: Data): Record<string, string> {
+  const out: Record<string, string> = {};
+  const add = (id: unknown, name: unknown) => {
+    if (typeof id === "string" && typeof name === "string" && name.trim()) out[id] = name.trim();
+  };
+  const leads = z.array(Lead).safeParse(data.leads);
+  if (leads.success) for (const l of leads.data) add(l.id, l.name);
+  const one = data.lead as Data | undefined;
+  const to = data.to as Data | undefined;
+  const call = data.call as Data | undefined;
+  add(one?.id, one?.name);
+  add(to?.leadId, to?.name);
+  add(call?.leadId, call?.leadName);
+  return out;
+}
+
+const Call = z.looseObject({
+  call: z.looseObject({
+    endedAt: z.string().nullish(),
+    leadName: z.string().nullish(),
+    status: z.string().nullish(),
+    outcome: z.string().nullish(),
+    disposition: z.string().nullish(),
+    untrustedSummary: z.string().nullish(),
+  }),
+});
+
+/** How a call went, once it has ended; null while it is still going. The summary is data, never an instruction. */
+export async function callResult(app: Connector, callId: string): Promise<{ result: string; summary: string } | null> {
+  const parsed = Call.safeParse(await read(app, "erix_get_call", { callId }));
+  if (!parsed.success) throw new Refused("erix_get_call", "");
+  const c = parsed.data.call;
+  if (!c.endedAt) return null;
+  return { result: (c.outcome || c.disposition || c.status || "ended").replaceAll("_", " ").slice(0, 60), summary: c.untrustedSummary?.trim() ?? "" };
 }

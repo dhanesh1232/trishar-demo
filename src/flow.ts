@@ -143,6 +143,77 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
   },
 };
 
+// What Trishar says about ERIX. Fixed lines, built by code: a read-back says exactly what ERIX
+// will send, and the four cases the owner must be able to act on (permission off, connection
+// gone, daily limit, WhatsApp's 24-hour window) never depend on a model's wording.
+// `who` is a lead's name; `what` is a message, a call's goal, a note, a stage or a result.
+type ErixFill = { who?: string; what?: string };
+const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
+  en: {
+    notPermitted: () => "ERIX hasn't given me this permission, boss. Switch it on in ERIX settings.",
+    reconnect: () => "The ERIX connection is gone. Please connect ERIX again.",
+    limit: () => "Today's limit in ERIX is used up, boss. It starts again at midnight, or you can raise it in ERIX settings.",
+    window: () => "This customer has not written in the last 24 hours, so a plain WhatsApp message can't go. Tell me an approved template's name and I'll send that.",
+    busy: () => "ERIX isn't answering right now. Please try again in a moment.",
+    refused: () => "ERIX did not do this.",
+    lost: () => "I didn't get that, boss. Please say it again.",
+    connecting: () => "Opening ERIX so you can connect. Press Allow there.",
+    connected: () => "ERIX is already connected.",
+    askWhatsapp: (f) => `Shall I send this message to ${f.who}? "${f.what}"`,
+    askCall: (f) => (f.what ? `Shall I call ${f.who} about this? "${f.what}"` : `Shall I call ${f.who}?`),
+    askNote: (f) => `Shall I add this note for ${f.who}? "${f.what}"`,
+    askStage: (f) => `Shall I move ${f.who} to the "${f.what}" stage?`,
+    askAgain: () => "Please say yes or no.",
+    sentWhatsapp: (f) => `Done. The message went to ${f.who}.`,
+    sentCall: (f) => `Calling ${f.who} now. I'll tell you how it went.`,
+    sentNote: (f) => `Done. The note is saved for ${f.who}.`,
+    sentStage: (f) => `Done. ${f.who} is now in "${f.what}".`,
+    cancelled: () => "Okay, cancelled. Nothing was done.",
+    timeout: () => "I didn't hear a yes, so I cancelled. Nothing was done.",
+    late: () => "That took too long, so I cancelled it. Please ask me again.",
+    hoursClosed: (f) => `Calling hours are closed right now, so I did not call ${f.who}.`,
+    callDone: (f) => `The call with ${f.who} is over. Result: ${f.what}.`,
+    callOver: (f) => `The call with ${f.who} is over. Result: ${f.what}. Shall I add a note?`,
+    laptopOnly: () => "ERIX works only on the computer that runs Trishar.",
+    callGoing: () => `The call is still going. Ask me "call status" in a while.`,
+  },
+  te: {
+    notPermitted: () => "ERIX లో ఈ permission ఇవ్వలేదు, boss. ERIX settings లో on చేయండి.",
+    reconnect: () => "ERIX connection పోయింది. మళ్ళీ connect చేయండి.",
+    limit: () => "ERIX లో ఈరోజు limit అయిపోయింది, boss. రాత్రి 12 తర్వాత మళ్ళీ మొదలవుతుంది, లేదా ERIX settings లో limit పెంచండి.",
+    window: () => "ఈ customer గత 24 గంటల్లో message చేయలేదు, అందుకే plain WhatsApp message వెళ్ళదు. Approved template పేరు చెప్తే అది పంపుతాను.",
+    busy: () => "ERIX ఇప్పుడు answer ఇవ్వడం లేదు. కొంచెం ఆగి మళ్ళీ try చేయండి.",
+    refused: () => "ERIX ఇది చేయలేదు.",
+    lost: () => "అర్థం కాలేదు, boss. మళ్ళీ చెప్పండి.",
+    connecting: () => "ERIX connect చేయడానికి page open చేస్తున్నాను. అక్కడ Allow నొక్కండి.",
+    connected: () => "ERIX ఇప్పటికే connect అయి ఉంది.",
+    askWhatsapp: (f) => `${f.who} కి ఈ message పంపనా? "${f.what}"`,
+    askCall: (f) => (f.what ? `${f.who} కి call చేసి ఇది చెప్పమంటారా? "${f.what}"` : `${f.who} కి call చేయమంటారా?`),
+    askNote: (f) => `${f.who} కి ఈ note add చేయనా? "${f.what}"`,
+    askStage: (f) => `${f.who} ని "${f.what}" stage కి మార్చనా?`,
+    askAgain: () => "అవును లేదా వద్దు అని చెప్పండి.",
+    sentWhatsapp: (f) => `Done. ${f.who} కి message పంపాను.`,
+    sentCall: (f) => `${f.who} కి call చేస్తున్నాను. అయిపోగానే చెప్తాను.`,
+    sentNote: (f) => `Done. ${f.who} కి note add చేశాను.`,
+    sentStage: (f) => `Done. ${f.who} ఇప్పుడు "${f.what}" stage లో ఉన్నారు.`,
+    cancelled: () => "సరే, cancel చేశాను. ఏమీ చేయలేదు.",
+    timeout: () => "అవును అని వినపడలేదు, అందుకే cancel చేశాను. ఏమీ చేయలేదు.",
+    late: () => "చాలా ఆలస్యమైంది, అందుకే cancel చేశాను. మళ్ళీ అడగండి.",
+    hoursClosed: (f) => `ఇప్పుడు calling hours close అయ్యాయి, అందుకే ${f.who} కి call చేయలేదు.`,
+    callDone: (f) => `${f.who} తో call అయిపోయింది. Result: ${f.what}.`,
+    callOver: (f) => `${f.who} తో call అయిపోయింది. Result: ${f.what}. Note add చేయనా?`,
+    laptopOnly: () => "ERIX, Trishar run అవుతున్న computer లో మాత్రమే పని చేస్తుంది.",
+    callGoing: () => `Call ఇంకా జరుగుతోంది. కాసేపటి తర్వాత "call status" అని అడగండి.`,
+  },
+};
+export type ErixLine = keyof (typeof ERIX)["en"];
+
+/** One fixed ERIX line. `shown` adds text for the screen only (ERIX's own sentence). */
+export function erixSay(lang: Lang, key: string, fill: ErixFill = {}, shown = ""): Reply {
+  const speech = ERIX[lang][key](fill);
+  return { display: shown ? `${speech} (${shown})` : speech, speech };
+}
+
 type Options = { rng?: () => number };
 
 // `save` must throw on failure: then the proposal stays and no "Done" is said.

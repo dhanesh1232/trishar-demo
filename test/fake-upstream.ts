@@ -4,11 +4,16 @@ import { createServer, type IncomingMessage } from "node:http";
 import { rules } from "../src/brain.ts";
 
 export type Mode = "ok" | "500" | "hang" | "empty";
+/** One step of "Claude" in an ERIX turn: call a tool, or say the reply. */
+export type Step = { tool: string; args?: Record<string, unknown> } | { text: string };
 export type Fake = {
   url: string;
   mode: { stt: Mode; tts: Mode; claude: Mode; transcript: string };
   audio?: Buffer; // real MP3 for browser tests; without it, filler bytes
   calls: { stt: number; tts: number; claude: number };
+  script: Step[]; // the next ERIX steps, in order; after them it says "Okay."
+  asked: { tools: string[]; last: string }[]; // each ERIX step: the tools it was offered and the newest message it got
+  explain: { kind: "daily_limit" | "reply_window" | "other"; telugu: string }; // its reading of a refusal sentence
   close: () => Promise<void>;
 };
 
@@ -23,7 +28,10 @@ export async function startFake(): Promise<Fake> {
   const fake = {
     mode: { stt: "ok", tts: "ok", claude: "ok", transcript: "Which customers have pending follow-ups?" },
     calls: { stt: 0, tts: 0, claude: 0 },
-  } as Fake;
+    script: [],
+    asked: [],
+    explain: { kind: "other", telugu: "ERIX ఇది చేయలేదు." },
+  } as unknown as Fake;
   const server = createServer(async (req, res) => {
     const raw = await body(req);
     const service = req.url?.startsWith("/speech-to-text") ? "stt" : req.url?.startsWith("/text-to-speech") ? "tts" : "claude";
@@ -46,17 +54,31 @@ export async function startFake(): Promise<Fake> {
       }
       return res.end();
     }
-    // Claude: read the message out of the prompt and answer with the keyword rules.
-    const content: string = JSON.parse(raw.toString("utf8")).messages[0].content;
-    const text = /"""([\s\S]*)"""/.exec(content)?.[1] ?? "";
-    const intent = rules(text, new Date());
-    res.writeHead(200, { "content-type": "application/json" }).end(
-      JSON.stringify({
-        id: "msg_fake", type: "message", role: "assistant", model: "claude-haiku-5-5",
-        content: [{ type: "text", text: JSON.stringify(intent) }],
-        stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 400, output_tokens: 40 },
-      }),
-    );
+    const asked = JSON.parse(raw.toString("utf8"));
+    const reply = (content: object[], stop = "end_turn") =>
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          id: "msg_fake", type: "message", role: "assistant", model: "claude-haiku-5-5",
+          content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 400, output_tokens: 40 },
+        }),
+      );
+    // An ERIX turn (it comes with tools): follow the script.
+    if (asked.tools) {
+      const newest = asked.messages.at(-1).content;
+      fake.asked.push({
+        tools: asked.tools.map((t: { name: string }) => t.name),
+        last: typeof newest === "string" ? newest : newest.map((b: { content?: string }) => b.content ?? "").join("\n"),
+      });
+      const step = fake.script.shift() ?? { text: "Okay." };
+      return "text" in step
+        ? reply([{ type: "text", text: step.text }])
+        : reply([{ type: "tool_use", id: `toolu_${fake.asked.length}`, name: step.tool, input: step.args ?? {} }], "tool_use");
+    }
+    // A refusal sentence from ERIX to read.
+    if (String(asked.system).startsWith("You get one sentence from ERIX")) return reply([{ type: "text", text: JSON.stringify(fake.explain) }]);
+    // An intent: read the message out of the prompt and answer with the keyword rules.
+    const text = /"""([\s\S]*)"""/.exec(asked.messages[0].content)?.[1] ?? "";
+    reply([{ type: "text", text: JSON.stringify(rules(text, new Date())) }]);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as { port: number };

@@ -5,10 +5,11 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { askClaude, claudeOn, needsClaude, neutral, rules, understand } from "./brain.ts";
+import { askClaude, claudeOn, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./brain.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
-import { istDate, respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
+import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
+import { callCheck, erixFailed, erixPeople, erixTurn, type ErixSession, type Turn } from "./guard.ts";
 import { cost, Limits } from "./limits.ts";
 import { whoami } from "./mark.ts";
 import {
@@ -27,7 +28,8 @@ const STORE_DIR = process.env.STORE_DIR || "store";
 const STORE = `${STORE_DIR}/reminders.json`;
 const MAX_AUDIO = 5 * 1024 * 1024;
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mpeg"]);
-const TextBody = z.object({ text: z.string().trim().min(1).max(300) });
+// A message, or the page saying that nobody answered a read-back in time.
+const TurnBody = z.union([z.object({ text: z.string().trim().min(1).max(300) }), z.object({ timeout: z.literal(true) })]);
 
 const SEED = "data/customers.json"; // read-only: the app never writes customers
 let customers: Customer[] = JSON.parse(readFileSync(SEED, "utf8"));
@@ -55,8 +57,9 @@ function saveReminders(add: Reminder[]): void {
 }
 
 // shortcut: sessions live in memory (lost on restart, one process only), fine for a demo; move to Postgres for real use.
-const sessions = new Map<string, Session & { lang?: Lang }>();
-function remember(id: string, s: Session): void {
+type Sess = Session & { lang?: Lang; erix?: ErixSession; polled?: number };
+const sessions = new Map<string, Sess>();
+function remember(id: string, s: Sess): void {
   sessions.delete(id);
   sessions.set(id, s);
   if (sessions.size > 500) sessions.delete(sessions.keys().next().value!);
@@ -116,14 +119,26 @@ app.get("/api/status", (c) => {
   });
 });
 
-// Pending follow-ups for the side panel, soonest due first. A phone leaves only as its last 4 digits.
-app.get("/api/pending", (c) => {
+// Pending follow-ups for the side panel, soonest due first: from ERIX when it is connected,
+// else the demo's own customers. A phone leaves only as its last digits.
+app.get("/api/pending", async (c) => {
   const now = new Date();
-  const pending = customers
+  const fromErix = erixOpen(c) && erix.status() !== "disconnected";
+  let list = customers;
+  let unreachable = false;
+  if (fromErix) {
+    try {
+      list = await erixPeople(erix, {}, now);
+    } catch {
+      list = []; // the ERIX card says why; demo customers are never shown as ERIX's
+      unreachable = true;
+    }
+  }
+  const pending = list
     .filter((x) => x.followUp)
-    .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te, phoneLast4: x.phone.slice(-4), due: istDate(now, x.dueInDays ?? 0) }))
+    .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te === x.name ? "" : x.name_te, phoneLast4: x.phone.replace(/\D/g, "").slice(-4), due: istDate(now, x.dueInDays ?? 0) }))
     .sort((a, b) => a.due.localeCompare(b.due));
-  return c.json({ success: true, pending });
+  return c.json({ success: true, pending, source: fromErix ? "erix" : "demo", unreachable });
 });
 
 // Starts the demo again: saved reminders cleared, conversations forgotten, customers re-read
@@ -189,7 +204,8 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   const notices: string[] = [];
   if (capped) notices.push("Today's spend limit is reached, so Trishar is in text-only demo mode until midnight.");
 
-  let text: string;
+  let text = "";
+  let timedOut = false;
   let voiced = false;
   if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
     if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing. Please type instead.", "VOICE_OFF");
@@ -211,39 +227,79 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     if (!text) return fail(c, 422, "I couldn't hear any words. Tap the mic and speak again.", "NO_SPEECH");
     voiced = true;
   } else {
-    const parsed = TextBody.safeParse(await c.req.json().catch(() => null));
+    const parsed = TurnBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "Please send a message of 1 to 300 characters.", "BAD_TEXT");
-    text = parsed.data.text;
+    if ("timeout" in parsed.data) timedOut = true;
+    else text = parsed.data.text;
   }
 
   const now = new Date();
-  const s = sessions.get(sid) ?? {};
+  const s: Sess = sessions.get(sid) ?? {};
   const started = resets;
+  // ERIX takes part only for a request from this computer, and only once it was connected.
+  const open = erixOpen(c);
+  const withErix = open && erix.status() !== "disconnected";
+  if (timedOut && !(withErix && s.erix?.pending)) return fail(c, 409, "Nothing was waiting for an answer.", "NOTHING_WAITING");
   const answer = async (): Promise<{ status: 200 | 409 | 500; body: object }> => {
-    const u = await understand(text, now, Boolean(s.proposal), !capped);
-    if (resets !== started) return { status: 409, body: { success: false, error: "The demo was reset. Please ask again.", code: "RESET" } };
-    if (u.tokens) limits.spend(cost.claude(u.tokens.input, u.tokens.output));
-    if (u.notice) notices.push(u.notice);
     // "ok" or "yes" carries no language: keep the one the owner was already using.
-    if (s.lang && neutral(text)) u.intent.lang = s.lang;
-    s.lang = u.intent.lang;
+    const lang: Lang = s.lang && (timedOut || neutral(text)) ? s.lang : rules(text, now).lang;
+    const fixed = (key: string, more: Partial<Turn> = {}): Turn => ({ reply: erixSay(lang, key), lang, via: "rules", listen: null, tokens: { input: 0, output: 0 }, ...more });
+    let t: Turn | null = null; // ERIX's answer to this turn, when it has one
+    let connect = false;
+    let people = customers; // who Trishar's own list and reminders are about
+    let own: Understood | null = null;
+    if (!timedOut && wantsConnect(text)) {
+      connect = open && erix.status() !== "connected";
+      t = fixed(!open ? "laptopOnly" : connect ? "connecting" : "connected");
+    } else if (withErix) {
+      try {
+        if (erix.status() === "reconnect") throw new ReconnectError();
+        const quick = timedOut ? null : fast(text, now);
+        // Trishar's own flow keeps the clear list and reminder phrases, and a reminder that is
+        // waiting for its yes. Without Claude it keeps everything, read by the keyword rules.
+        const mine = !timedOut && !s.erix?.pending && Boolean(s.proposal || quick || capped || !claudeOn);
+        if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped);
+        if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
+        if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
+          people = await erixPeople(erix, (s.erix ??= {}), now);
+          t = null;
+        }
+      } catch (err) {
+        t = await erixFailed(err, lang);
+        if (own?.tokens) (t.tokens.input += own.tokens.input), (t.tokens.output += own.tokens.output); // Claude was used before ERIX failed
+      }
+    }
+    const u = t ? null : (own ?? (await understand(text, now, Boolean(s.proposal), !capped)));
+    if (resets !== started) return { status: 409, body: { success: false, error: "The demo was reset. Please ask again.", code: "RESET" } };
+    const tokens = t?.tokens ?? u?.tokens;
+    if (tokens) limits.spend(cost.claude(tokens.input, tokens.output));
+    if (u?.notice) notices.push(u.notice);
 
     let saved = 0;
-    let reply;
-    try {
-      reply = respond(u.intent, s, now, customers, (r) => {
-        saveReminders(r);
-        saved = r.length;
-      });
-    } catch {
-      console.error("save: failed");
-      return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
+    let reply: Reply;
+    let said = lang; // the language the reply is spoken in
+    if (t) {
+      reply = t.reply;
+      said = t.lang;
+    } else {
+      if (s.lang && neutral(text)) u!.intent.lang = s.lang;
+      said = u!.intent.lang;
+      try {
+        reply = respond(u!.intent, s, now, people, (r) => {
+          saveReminders(r);
+          saved = r.length;
+        });
+      } catch {
+        console.error("save: failed");
+        return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
+      }
     }
+    s.lang = said;
     remember(sid, s);
 
     let speechId: string | null = null;
-    if (voiceOn && !capped) {
-      speechId = startSpeech(reply.speech, u.intent.lang);
+    if (voiceOn && !capped && reply.speech) {
+      speechId = startSpeech(reply.speech, said);
       limits.spend(cost.tts(reply.speech.length, voice.model));
     }
     const body = {
@@ -252,19 +308,23 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       voiced,
       display: reply.display,
       speechId,
-      lang: u.intent.lang,
-      awaitingConfirm: Boolean(s.proposal),
+      lang: said,
+      awaitingConfirm: Boolean(s.proposal || s.erix?.pending),
       // The read-back as data, for the plan card: who and when, no phone numbers.
       plan: s.proposal ? { at: s.proposal.at, customers: s.proposal.customers.map(({ id, name, name_te }) => ({ id, name, name_te })) } : null,
       saved: saved > 0,
       savedCount: saved,
-      via: u.via,
+      via: t?.via ?? u!.via,
       notice: notices.join(" ") || null,
+      // ERIX: what was read back or done (for its card), and what the page does next.
+      erix: t ? { ask: t.ask ?? null, done: t.done ?? null, callId: t.callId ?? null } : null,
+      listen: t?.listen ?? null,
+      connect,
     };
     return { status: 200, body };
   };
 
-  if (capped || !needsClaude(text, now)) {
+  if (capped || timedOut || !needsClaude(text, now)) {
     const { status, body } = await answer();
     return c.json(body, status);
   }
@@ -428,8 +488,42 @@ app.post("/api/connections/erix/:action{connect|disconnect}", (c) => {
   if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
   if (c.req.param("action") === "connect") return c.json({ success: true, url: erix.connect(`http://127.0.0.1:${listenPort}/erix/callback`) });
   erix.disconnect();
+  for (const s of sessions.values()) delete s.erix; // nothing read back before can be confirmed after
   console.log("erix: disconnected");
   return c.json({ success: true });
+});
+
+// The result of the call this session started. The page asks every few seconds; `done` comes
+// with the spoken result, and with the note offer when notes are allowed.
+app.get("/api/erix/call", async (c) => {
+  c.header("cache-control", "no-store");
+  const sid = c.req.header("x-session") ?? "";
+  if (!SID.test(sid)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  if (!erixOpen(c)) return fail(c, 403, "ERIX works only on the computer that runs Trishar.", "LOCAL_ONLY");
+  const s = sessions.get(sid);
+  if (!s?.erix?.call) return fail(c, 404, "No call is being followed.", "NO_CALL");
+  const now = new Date();
+  // Not more often than every 2 seconds, and never while a turn of this session is running.
+  if (busy.has(sid) || now.getTime() - (s.polled ?? 0) < 2000) return c.json({ success: true, done: false });
+  s.polled = now.getTime();
+  busy.add(sid);
+  try {
+    const lang = s.lang ?? "en";
+    const t = await callCheck(erix, s.erix, lang, now);
+    if (!t) return c.json({ success: true, done: false });
+    if (t.tokens.input) limits.spend(cost.claude(t.tokens.input, t.tokens.output));
+    let speechId: string | null = null;
+    if (voiceOn && !limits.capped()) {
+      speechId = startSpeech(t.reply.speech, lang);
+      limits.spend(cost.tts(t.reply.speech.length, voice.model));
+    }
+    return c.json({
+      success: true, done: true, display: t.reply.display, speechId, lang, awaitingConfirm: Boolean(s.erix.pending),
+      erix: { ask: t.ask ?? null, done: null, callId: null }, listen: t.listen,
+    });
+  } finally {
+    busy.delete(sid);
+  }
 });
 
 // ERIX sends the browser back here after the owner pressed Allow or Deny. Whatever

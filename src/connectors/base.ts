@@ -30,3 +30,14 @@ export class AppError extends Error {
     this.retryAfter = retryAfter;
   }
 }
+
+/** The app said no to one tool call. `sentence` is its own wording, for the owner: never branch on it. */
+export class Refused extends Error {
+  tool: string;
+  sentence: string;
+  constructor(tool: string, sentence: string) {
+    super(`${tool} refused`);
+    this.tool = tool;
+    this.sentence = sentence;
+  }
+}

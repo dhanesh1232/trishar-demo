@@ -118,6 +118,11 @@
     .actions .yes { background: var(--accent); color: var(--accent-ink); border-color: transparent; box-shadow: var(--sh-1); }
     .actions button:disabled { opacity: .45; cursor: default; }
     .plan .hint { margin: 8px 0; color: var(--muted); font-size: .8125rem; text-align: center; }
+    /* A Strike read back: the same card as a reminder plan, marked as something that leaves the shop. */
+    .strike { border-left: 3px solid var(--accent); }
+    .strike .to { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-weight: 600; }
+    .strike .to small { color: var(--muted); font-size: .6875rem; font-weight: 600; letter-spacing: .02em; }
+    .strike .say { color: var(--ink); overflow-wrap: anywhere; }
     .plan.answered { padding-bottom: 0; }
     .plan.answered .actions, .plan.answered .hint { display: none; }
 
@@ -312,7 +317,7 @@
         <div id="erix-body" aria-live="polite"></div>
       </section>
       <section class="card">
-        <h2>Pending follow-ups <span class="badge" id="pcount">0</span></h2>
+        <h2>Pending follow-ups <span class="badge" id="pcount">0</span><span class="pill connected" id="psource" hidden>From ERIX</span></h2>
         <ul id="pending"></ul>
       </section>
       <section class="card">
@@ -347,9 +352,11 @@
     // Listening: stop after this much quiet once speech has started, give up if no speech at
     // all, and never record past the limit Sarvam's quick transcription takes comfortably.
     const QUIET_MS = 900, NO_SPEECH_MS = 6000, MAX_MS = 15000, TURN_TIMEOUT_MS = 20000;
+    // A read-back waits this long for a spoken yes or no; then it is cancelled.
+    const CONFIRM_MS = 10000;
     const TZ = "Asia/Kolkata";
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
-    let busy = false, unlocked = false, rec = null, lastTap = -Infinity;
+    let busy = false, unlocked = false, rec = null, lastTap = -Infinity, lastVoiced = false;
 
     const ICON = {
       tick: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -460,20 +467,21 @@
       });
     }
 
-    function speak(id, where) {
+    // `then` runs when the reply has been spoken to its end, not when it was stopped or failed.
+    function speak(id, where, then) {
       player.src = `/api/speech/${id}`;
       player.onplaying = () => setState("speaking", stopSpeaking);
-      player.onended = () => setState("");
+      player.onended = () => (setState(""), then?.());
       player.onerror = () => {
         setState("");
         const n = bubble("note", "The voice reply didn't play. The text is above.");
-        button(n, "Try voice again", () => (n.remove(), speak(id, where)));
+        button(n, "Try voice again", () => (n.remove(), speak(id, where, then)));
       };
       player.play().catch((err) => {
         if (err.name !== "NotAllowedError") return; // load errors land in onerror
         // Autoplay blocked (iOS without an earlier tap): one tap plays it.
         setState("");
-        const b = button(where, "▶ Play reply", () => (b.remove(), unlockAudio(), speak(id, where)));
+        const b = button(where, "▶ Play reply", () => (b.remove(), unlockAudio(), speak(id, where, then)));
       });
     }
 
@@ -546,6 +554,86 @@
       setTimeout(() => li.classList.add("settled"), 1400);
     }
 
+    // ERIX Strikes: read back first, done only after a yes.
+    const STRIKES = {
+      whatsapp: { ask: "WhatsApp to", yes: "Yes, send", done: "WhatsApp sent to" },
+      call: { ask: "Call", yes: "Yes, call", done: "Calling" },
+      note: { ask: "Note for", yes: "Yes, add", done: "Note saved for" },
+      stage: { ask: "Move", yes: "Yes, move", done: "Stage moved for" },
+    };
+    function askCard(li, r) {
+      const { kind, who } = r.erix.ask;
+      const actions = el("div", "actions");
+      button(actions, STRIKES[kind].yes, () => turn("yes"), "yes").dataset.say = "yes";
+      button(actions, "No", () => turn("no"), "").dataset.say = "no";
+      li.className = "bot plan strike";
+      li.replaceChildren(
+        el("p", "to", el("small", "", "STRIKE"), `${STRIKES[kind].ask} ${who}`),
+        el("p", "say", r.display),
+        actions,
+        el("p", "hint", r.lang === "te" ? "“అవును” లేదా “వద్దు” అని చెప్పండి. మీరు అవును అనే వరకు ఏమీ జరగదు." : "Say “yes” or “no”. Nothing happens until you say yes."),
+      );
+    }
+    function strikeDone(li, r) {
+      const { kind, who } = r.erix.done;
+      li.className = "bot done";
+      const tick = el("span", "tick");
+      tick.innerHTML = ICON.tick;
+      li.replaceChildren(tick, el("div", "", el("strong", "", `${STRIKES[kind].done} ${who}`), el("span", "", r.display)));
+    }
+    // One reply on screen: a plan or Strike card, a done card, or plain text.
+    function show(li, r) {
+      // Earlier plan cards are settled now: their buttons stop answering.
+      log.querySelectorAll(".plan").forEach((p) => p.classList.add("answered"));
+      if (r.plan) planCard(li, r);
+      else if (r.erix?.ask) askCard(li, r);
+      else if (r.erix?.done) strikeDone(li, r);
+      else if (r.saved) doneCard(li, r);
+      else {
+        li.className = "bot";
+        li.textContent = r.display;
+      }
+      li.lang = r.lang;
+      li.scrollIntoView({ block: "end" });
+      setChips(!r.awaitingConfirm);
+      // Buttons made while a turn is still finishing wait for it: a tap then is not lost silently.
+      document.querySelectorAll("[data-say]").forEach((b) => (b.disabled = busy || !!b.closest(".answered")));
+      requestAnimationFrame(() => li.scrollIntoView({ block: "end" })); // after the dock has resized
+    }
+    // One tap wakes Trishar. After a reply that asks or answers, the mic opens again by itself
+    // and closes on silence: no reply to a read-back within 10 seconds cancels it.
+    function andThen(r) {
+      if (!r.listen || !lastVoiced || mic.hidden) return undefined;
+      return () => {
+        if (busy || rec) return;
+        if (r.listen === "confirm") listen({ wait: CONFIRM_MS, onNothing: () => turn({ timeout: true }) });
+        else listen({ onNothing: () => {} });
+      };
+    }
+    // A call Trishar started: ask for its result every few seconds, for a little over the
+    // 3 minutes the server follows it, and speak the result when it comes.
+    let callWatch = null;
+    function watchCall() {
+      clearInterval(callWatch);
+      const until = Date.now() + 200_000;
+      callWatch = setInterval(async () => {
+        if (Date.now() > until) return clearInterval(callWatch);
+        if (busy || rec || document.body.dataset.state === "speaking") return;
+        let r;
+        try {
+          r = await api("/api/erix/call", { headers: { "x-session": sid } });
+        } catch (err) {
+          if (err.code) clearInterval(callWatch); // no call is followed any more
+          return;
+        }
+        if (!r.done || busy || rec) return;
+        clearInterval(callWatch);
+        const li = bubble("bot", "");
+        show(li, r);
+        if (r.speechId) speak(r.speechId, li, andThen(r));
+      }, 5000);
+    }
+
     async function turn(said, mine) {
       if (busy) return;
       unlockAudio();
@@ -555,15 +643,16 @@
       setBusy(true);
       setState("thinking");
       const isText = typeof said === "string";
-      if (!mine) {
+      const gaveUp = said?.timeout === true; // nobody answered a read-back
+      if (!mine && !gaveUp) {
         mine = bubble("me", isText ? said : "🎤 …");
       }
       const wait = bubble("bot wait", "…");
       try {
         const init = { method: "POST", headers: { "x-session": sid } };
-        if (isText) {
+        if (isText || gaveUp) {
           init.headers["content-type"] = "application/json";
-          init.body = JSON.stringify({ text: said });
+          init.body = JSON.stringify(gaveUp ? said : { text: said });
         } else {
           init.body = new FormData();
           init.body.append("audio", said, "turn");
@@ -571,30 +660,30 @@
         const heard = (r) => {
           if (r.voiced) mine.replaceChildren(el("small", "", "Heard as"), r.heard);
         };
+        if (!gaveUp) lastVoiced = !isText;
         let fillerDone = Promise.resolve();
         const r = await api("/api/turn", init, (first) => {
           heard(first);
           if (first.filler) fillerDone = filler(first.filler);
         });
         heard(r);
-        // Earlier plan cards are settled now: their buttons stop answering.
-        log.querySelectorAll(".plan").forEach((p) => p.classList.add("answered"));
-        if (r.plan) planCard(wait, r);
-        else if (r.saved) doneCard(wait, r);
-        else {
-          wait.className = "bot";
-          wait.textContent = r.display;
-        }
-        wait.lang = r.lang;
-        wait.scrollIntoView({ block: "end" });
+        show(wait, r);
         if (r.notice) bubble("note", r.notice);
-        setChips(!r.awaitingConfirm);
-        requestAnimationFrame(() => wait.scrollIntoView({ block: "end" })); // after the dock has resized
         if (r.saved) loadReminders(true);
+        if (r.erix?.done) loadErix(); // today's use changed
+        if (r.erix?.callId) watchCall();
+        if (r.connect) connectErix();
         setState("");
         await fillerDone; // the spoken reply waits for the "హా…" to finish
-        if (r.speechId) speak(r.speechId, wait);
+        const then = andThen(r);
+        if (r.speechId) speak(r.speechId, wait, then);
+        else then?.();
       } catch (err) {
+        if (gaveUp) {
+          wait.remove(); // nothing was waiting any more
+          setChips(true);
+          return setState("");
+        }
         if (!isText && mine.textContent === "🎤 …") mine.textContent = "🎤";
         wait.className = "err";
         wait.innerHTML = ICON.alert;
@@ -623,14 +712,16 @@
     }
     async function loadPending() {
       try {
-        const { pending } = await api("/api/pending");
+        const { pending, source, unreachable } = await api("/api/pending");
         $("pcount").textContent = pending.length;
+        $("psource").hidden = source !== "erix";
         $("pending").replaceChildren(...pending.map((p) => {
           const d = daysFromToday(p.due);
           const date = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(new Date(`${p.due}T12:00:00+05:30`));
           const due = el("span", d < 0 ? "due late" : d === 0 ? "due today" : "due", d < 0 ? `Overdue · ${date}` : d === 0 ? "Today" : d === 1 ? "Tomorrow" : date);
           return el("li", "", ...person(p.name, p.name_te, el("span", "phone", `••••\u00a0${p.phoneLast4}`)), due);
         }));
+        if (source === "erix" && !pending.length) $("pending").replaceChildren(el("li", "empty", unreachable ? "ERIX did not answer. Ask again in a moment." : "No follow-ups are due in ERIX."));
       } catch (err) {
         $("pending").replaceChildren(el("li", "empty", err.message));
       }
@@ -673,6 +764,9 @@
       }
       $("erix").hidden = !s.available;
       if (!s.available) return s;
+      // Follow-ups come from ERIX while it is connected: refresh the list when that changes.
+      if (loadErix.state && s.state !== loadErix.state) loadPending();
+      loadErix.state = s.state;
       const pill = $("erix-state");
       pill.className = `pill ${s.state}`;
       pill.textContent = { connected: "Connected", reconnect: "Reconnect needed", disconnected: "Not connected" }[s.state];
@@ -743,7 +837,8 @@
     // Records one utterance. Stops on its own after a short quiet once speech started, and
     // sends nothing if no speech came at all. Loudness is judged against the room's own level,
     // measured in the first moment, so a noisy shop does not count as speech.
-    async function listen() {
+    // `wait` is how long to stay open with no speech; `onNothing` replaces the "didn't hear" note.
+    async function listen({ wait = NO_SPEECH_MS, onNothing } = {}) {
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
         return bubble("err", "The microphone needs https or localhost. Please type instead.");
       }
@@ -786,7 +881,7 @@
         if (loud) (spoke = true), (quietSince = null);
         else if (spoke) quietSince ??= t;
         if (spoke && quietSince !== null && t - quietSince > QUIET_MS) end("quiet");
-        else if (!spoke && t > NO_SPEECH_MS) end("nothing");
+        else if (!spoke && t > wait) end("nothing");
         else if (t > MAX_MS) end("long");
         timer.textContent = `0:${String(Math.floor(t / 1000)).padStart(2, "0")}`;
         // Live waveform: the last 16 loudness readings as bars.
@@ -808,7 +903,7 @@
         rec = null;
         setMic(false);
         setState("");
-        if (why === "nothing") return bubble("note", "I didn't hear anything. Tap the mic and speak, or type.");
+        if (why === "nothing") return onNothing ? onNothing() : bubble("note", "I didn't hear anything. Tap the mic and speak, or type.");
         if (why === "long") bubble("note", "I stopped listening after 15 seconds.");
         turn(new Blob(chunks, { type: recorder.mimeType }));
       };
