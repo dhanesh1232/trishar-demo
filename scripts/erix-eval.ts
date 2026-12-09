@@ -70,6 +70,9 @@ const CASES: { say: string; want: string[]; then?: string; draft?: { keep: RegEx
   },
 ];
 for (const c of CASES) for (const t of c.want) assert(TOOLS.includes(t), `unknown tool in a case: ${t}`);
+// On a real ERIX often one test lead only has an open WhatsApp window: EVAL_LEAD=Ravi asks every phrase about that lead.
+const LEAD = process.env.EVAL_LEAD;
+if (LEAD) for (const c of CASES) c.say = c.say.replace(/\bAsha\b/g, LEAD);
 
 const base = `http://127.0.0.1:${process.env.PORT || "3000"}`;
 const GAP_MS = 6500; // 10 turns a minute is the server's limit for one visitor
