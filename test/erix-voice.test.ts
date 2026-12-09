@@ -375,7 +375,7 @@ test("the result of a call: ERIX's code becomes one fixed Telugu line; an unknow
   assert.equal((await place()).display, "Ravi Kumar call: phone ఎత్తలేదు. Note add చేయనా?");
 
   erix.callEnd = { status: "failed", endReason: "sandbox" };
-  assert.equal((await place()).display, "Ravi Kumar call: test mode, నిజమైన call వెళ్ళలేదు. Note add చేయనా?");
+  assert.equal((await place()).display, "Ravi Kumar call: sandbox: not sent, నిజమైన call వెళ్ళలేదు. Note add చేయనా?");
 
   erix.callEnd = { status: "failed", endReason: "carrier_code_77" };
   const unknown = await place();

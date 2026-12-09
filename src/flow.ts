@@ -260,7 +260,8 @@ const CALL_ENDS: Record<string, [en: string, te: string]> = {
   hours: ["calling hours were closed", "calling hours close అయ్యాయి"],
   dnd: ["this number is on Do Not Disturb", "ఈ number Do Not Disturb లో ఉంది"],
   do_not_call: ["they asked not to be called again", "ఇక call చేయవద్దన్నారు"],
-  sandbox: ["test mode, no real call was placed", "test mode, నిజమైన call వెళ్ళలేదు"],
+  // ERIX's own words for a local run with test keys, so the owner hears the same phrase ERIX shows.
+  sandbox: ["sandbox: not sent, no real call was placed", "sandbox: not sent, నిజమైన call వెళ్ళలేదు"],
   // What ERIX says when it has nothing more exact.
   completed: ["the call is complete", "call పూర్తయింది"],
   hangup: ["the call is complete", "call పూర్తయింది"],
