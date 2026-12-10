@@ -143,6 +143,158 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
   },
 };
 
+// What Trishar says about ERIX. Fixed lines, built by code: a read-back says exactly what ERIX
+// will send, and the four cases the owner must be able to act on (permission off, connection
+// gone, daily limit, WhatsApp's 24-hour window) never depend on a model's wording. The same holds
+// for a sales call to a lead who has not agreed to calls: the owner's yes is not the lead's consent.
+// `who` is a lead's name; `what` is a message, a call's goal, a note, a stage or a result;
+// `kind` is the kind of call (sales, service, ...), as ERIX is told it.
+type ErixFill = { who?: string; what?: string; kind?: string };
+const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
+  en: {
+    notPermitted: () => "ERIX hasn't given me this permission, boss. Switch it on in ERIX settings.",
+    reconnect: () => "The ERIX connection is gone. Please connect ERIX again.",
+    limit: () => "Today's limit in ERIX is used up, boss. It starts again at midnight, or you can raise it in ERIX settings.",
+    window: () => "This customer has not written in the last 24 hours, so a plain WhatsApp message can't go. Tell me an approved template's name and I'll send that.",
+    busy: () => "ERIX isn't answering right now. Please try again in a moment.",
+    refused: () => "ERIX did not do this.",
+    lost: () => "I didn't get that, boss. Please say it again.",
+    connecting: () => "Opening ERIX so you can connect. Press Allow there.",
+    connected: () => "ERIX is already connected.",
+    whyCall: (f) => `Why should I call ${f.who}?`,
+    whichCall: () => "Is this a sales call or a service call?",
+    whatToSay: (f) => `What should I tell ${f.who} on WhatsApp?`,
+    askWhatsapp: (f) => `Shall I send this message to ${f.who}? "${f.what}"`,
+    askCall: (f) => (f.what ? `Shall I place a ${f.kind} call to ${f.who} about this? "${f.what}"` : `Shall I place a ${f.kind} call to ${f.who}?`),
+    askNote: (f) => `Shall I add this note for ${f.who}? "${f.what}"`,
+    askStage: (f) => `Shall I move ${f.who} to the "${f.what}" stage?`,
+    askAgain: () => "Please say yes or no.",
+    sentWhatsapp: (f) => `Done. The message went to ${f.who}.`,
+    sentCall: (f) => `Calling ${f.who} now. I'll tell you how it went.`,
+    sentNote: (f) => `Done. The note is saved for ${f.who}.`,
+    sentStage: (f) => `Done. ${f.who} is now in "${f.what}".`,
+    cancelled: () => "Okay, cancelled. Nothing was done.",
+    timeout: () => "I didn't hear a yes, so I cancelled. Nothing was done.",
+    late: () => "That took too long, so I cancelled it. Please ask me again.",
+    hoursClosed: (f) => `Calling hours are closed right now, so I did not call ${f.who}.`,
+    noSalesConsent: (f) => `${f.who || "This contact"} has not agreed to calls, so I can't place a sales call.`,
+    callDone: (f) => `Call to ${f.who}: ${f.what}.`,
+    callOver: (f) => `Call to ${f.who}: ${f.what}. Shall I add a note?`,
+    laptopOnly: () => "ERIX works only on the computer that runs Trishar.",
+    callGoing: () => `The call is still going. Ask me "call status" in a while.`,
+  },
+  te: {
+    notPermitted: () => "ERIX లో ఈ permission ఇవ్వలేదు, boss. ERIX settings లో on చేయండి.",
+    reconnect: () => "ERIX connection పోయింది. మళ్ళీ connect చేయండి.",
+    limit: () => "ERIX లో ఈరోజు limit అయిపోయింది, boss. రాత్రి 12 తర్వాత మళ్ళీ మొదలవుతుంది, లేదా ERIX settings లో limit పెంచండి.",
+    window: () => "ఈ customer గత 24 గంటల్లో message చేయలేదు, అందుకే plain WhatsApp message వెళ్ళదు. Approved template పేరు చెప్తే అది పంపుతాను.",
+    busy: () => "ERIX ఇప్పుడు answer ఇవ్వడం లేదు. కొంచెం ఆగి మళ్ళీ try చేయండి.",
+    refused: () => "ERIX ఇది చేయలేదు.",
+    lost: () => "అర్థం కాలేదు, boss. మళ్ళీ చెప్పండి.",
+    connecting: () => "ERIX connect చేయడానికి page open చేస్తున్నాను. అక్కడ Allow నొక్కండి.",
+    connected: () => "ERIX ఇప్పటికే connect అయి ఉంది.",
+    whyCall: (f) => `${f.who} కి ఎందుకు కాల్ చేయాలి?`,
+    whichCall: () => "ఇది sales call ఆ, service call ఆ?",
+    whatToSay: (f) => `${f.who} కి WhatsApp లో ఏమి చెప్పాలి?`,
+    askWhatsapp: (f) => `${f.who} కి ఈ message పంపనా? "${f.what}"`,
+    askCall: (f) => (f.what ? `${f.who} కి ${f.kind} call చేసి ఇది చెప్పమంటారా? "${f.what}"` : `${f.who} కి ${f.kind} call చేయమంటారా?`),
+    askNote: (f) => `${f.who} కి ఈ note add చేయనా? "${f.what}"`,
+    askStage: (f) => `${f.who} ని "${f.what}" stage కి మార్చనా?`,
+    askAgain: () => "అవును లేదా వద్దు అని చెప్పండి.",
+    sentWhatsapp: (f) => `Done. ${f.who} కి message పంపాను.`,
+    sentCall: (f) => `${f.who} కి call చేస్తున్నాను. అయిపోగానే చెప్తాను.`,
+    sentNote: (f) => `Done. ${f.who} కి note add చేశాను.`,
+    sentStage: (f) => `Done. ${f.who} ఇప్పుడు "${f.what}" stage లో ఉన్నారు.`,
+    cancelled: () => "సరే, cancel చేశాను. ఏమీ చేయలేదు.",
+    timeout: () => "అవును అని వినపడలేదు, అందుకే cancel చేశాను. ఏమీ చేయలేదు.",
+    late: () => "చాలా ఆలస్యమైంది, అందుకే cancel చేశాను. మళ్ళీ అడగండి.",
+    hoursClosed: (f) => `ఇప్పుడు calling hours close అయ్యాయి, అందుకే ${f.who} కి call చేయలేదు.`,
+    noSalesConsent: (f) => `${f.who || "ఈ contact"} consent లేదు, sales call చేయలేను.`,
+    callDone: (f) => `${f.who} call: ${f.what}.`,
+    callOver: (f) => `${f.who} call: ${f.what}. Note add చేయనా?`,
+    laptopOnly: () => "ERIX, Trishar run అవుతున్న computer లో మాత్రమే పని చేస్తుంది.",
+    callGoing: () => `Call ఇంకా జరుగుతోంది. కాసేపటి తర్వాత "call status" అని అడగండి.`,
+  },
+};
+export type ErixLine = keyof (typeof ERIX)["en"];
+
+/** One fixed ERIX line. `shown` adds text for the screen only (ERIX's own sentence). */
+export function erixSay(lang: Lang, key: string, fill: ErixFill = {}, shown = ""): Reply {
+  const speech = ERIX[lang][key](fill);
+  return { display: shown ? `${speech} (${shown})` : speech, speech };
+}
+
+// How a call ended, by ERIX's own code (its endReason, outcome, disposition or status): one fixed
+// short line each, English and Telugu. No model words a call's result.
+const CALL_ENDS: Record<string, [en: string, te: string]> = {
+  // They talked.
+  interested: ["they are interested", "customer interest చూపించారు"],
+  not_interested: ["they are not interested", "customer కి interest లేదు"],
+  goal_met: ["the call went well", "call బాగా జరిగింది"],
+  not_met: ["they talked, but it was not settled", "మాట్లాడారు, కానీ పని కాలేదు"],
+  call_me_later: ["they asked for a call later", "తర్వాత call చేయమన్నారు"],
+  callback: ["they asked for a call later", "తర్వాత call చేయమన్నారు"],
+  handed_off: ["the call was passed to your team", "call మీ team కి వెళ్ళింది"],
+  transferred: ["the call was passed to your team", "call మీ team కి వెళ్ళింది"],
+  opted_out: ["they asked not to be called again", "ఇక call చేయవద్దన్నారు"],
+  wrong_number: ["it was a wrong number", "అది wrong number"],
+  hangup_without_report: ["the call ended, but no result came", "call అయింది, కానీ result రాలేదు"],
+  // Nobody talked.
+  no_answer: ["they did not pick up", "phone ఎత్తలేదు"],
+  timeout: ["they did not pick up", "phone ఎత్తలేదు"],
+  busy: ["the line was busy", "line busy గా ఉంది"],
+  rejected: ["they cut the call", "call cut చేశారు"],
+  cancel: ["the call was cut before it connected", "కలవకముందే call cut అయింది"],
+  voicemail: ["it went to voicemail", "voicemail కి వెళ్ళింది"],
+  // The call was never placed.
+  provider_error: ["the phone company could not place the call", "phone company call కలపలేదు"],
+  not_placed: ["the call could not start, please try again", "call start కాలేదు, మళ్ళీ try చేయండి"],
+  runtime_unavailable: ["the calling service was not reachable", "calling service అందలేదు"],
+  lines_busy: ["all your phone lines were busy", "మీ phone lines అన్నీ busy గా ఉన్నాయి"],
+  lines_full: ["all your phone lines were busy", "మీ phone lines అన్నీ busy గా ఉన్నాయి"],
+  number_gone: ["your calling number is no longer in ERIX", "మీ calling number ERIX లో లేదు"],
+  no_agent: ["no voice agent is set in ERIX", "ERIX లో voice agent set చేయలేదు"],
+  no_credits: ["there was not enough balance", "balance సరిపోలేదు"],
+  low_balance: ["there was not enough balance", "balance సరిపోలేదు"],
+  minutes_used_up: ["this month's call minutes are used up", "ఈ నెల call minutes అయిపోయాయి"],
+  kill_switch: ["phone calls are switched off in ERIX", "ERIX లో phone calls off లో ఉన్నాయి"],
+  gate_closed: ["phone calls are switched off in ERIX", "ERIX లో phone calls off లో ఉన్నాయి"],
+  not_set_up: ["phone calls are not set up in ERIX", "ERIX లో phone calls set చేయలేదు"],
+  hours: ["calling hours were closed", "calling hours close అయ్యాయి"],
+  dnd: ["this number is on Do Not Disturb", "ఈ number Do Not Disturb లో ఉంది"],
+  do_not_call: ["they asked not to be called again", "ఇక call చేయవద్దన్నారు"],
+  // ERIX's own words for a local run with test keys, so the owner hears the same phrase ERIX shows.
+  sandbox: ["sandbox: not sent, no real call was placed", "sandbox: not sent, నిజమైన call వెళ్ళలేదు"],
+  // What ERIX says when it has nothing more exact.
+  completed: ["the call is complete", "call పూర్తయింది"],
+  hangup: ["the call is complete", "call పూర్తయింది"],
+  failed: ["the call did not go through", "call కాలేదు"],
+  error: ["the call did not go through", "call కాలేదు"],
+  not_called: ["the call did not go through", "call కాలేదు"],
+};
+const VAGUE = new Set(["completed", "hangup", "failed", "error", "not_called"]);
+
+/**
+ * Which line tells how a call ended, from ERIX's codes in order of how exact they are. An exact
+ * code wins over a vague one. With no exact code, the first code Trishar has no line for comes
+ * back as `unknown`: it is shown on screen as ERIX sent it, and the spoken line stays fixed
+ * ("the call did not go through", unless ERIX also said the call was completed).
+ */
+export function callEnd(codes: unknown[]): { code: string; unknown: string } {
+  // Only something shaped like a code counts ("no-answer", "provider_error"): a sentence from outside is dropped here,
+  // so it can never reach the screen.
+  const all = codes
+    .filter((c): c is string => typeof c === "string")
+    .map((c) => c.trim().toLowerCase())
+    .filter((c) => /^[a-z0-9_-]{1,40}$/.test(c))
+    .map((c) => c.replaceAll("-", "_"));
+  const known = all.filter((c) => c in CALL_ENDS);
+  const exact = known.find((c) => !VAGUE.has(c));
+  if (exact) return { code: exact, unknown: "" };
+  return { code: known[0] ?? "failed", unknown: all.find((c) => !(c in CALL_ENDS)) ?? "" };
+}
+export const callEndSaid = (lang: Lang, code: string): string => (CALL_ENDS[code] ?? CALL_ENDS.failed)[lang === "te" ? 1 : 0];
+
 type Options = { rng?: () => number };
 
 // `save` must throw on failure: then the proposal stays and no "Done" is said.

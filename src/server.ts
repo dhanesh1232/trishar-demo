@@ -5,9 +5,15 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { askClaude, claudeOn, needsClaude, neutral, rules, understand } from "./brain.ts";
-import { istDate, respond, type Customer, type Lang, type Reminder, type Session } from "./flow.ts";
+import { record, recent, type Did } from "./activity.ts";
+import { askClaude, claudeOn, fast, namesReady, naming, needsClaude, neutral, rules, spokenNames, understand, wantsConnect, type Understood } from "./brain.ts";
+import { AppError, ReconnectError } from "./connectors/base.ts";
+import { ConnectError, ErixConnector } from "./connectors/erix.ts";
+import { demoCheck } from "./demo-check.ts";
+import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
+import { awaited, callCheck, erixFailed, erixPeople, erixTurn, recall, type ErixSession, type Turn } from "./guard.ts";
 import { cost, Limits } from "./limits.ts";
+import { whoami } from "./mark.ts";
 import {
   clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
   type Voice,
@@ -22,9 +28,11 @@ const num = (name: string, fallback: number) => {
 const PORT = num("PORT", 3000);
 const STORE_DIR = process.env.STORE_DIR || "store";
 const STORE = `${STORE_DIR}/reminders.json`;
+const ACTIVITY = `${STORE_DIR}/activity.jsonl`; // the owner's record of what Trishar did with ERIX
 const MAX_AUDIO = 5 * 1024 * 1024;
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mpeg"]);
-const TextBody = z.object({ text: z.string().trim().min(1).max(300) });
+// A message, or the page saying that nobody answered a read-back in time.
+const TurnBody = z.union([z.object({ text: z.string().trim().min(1).max(300) }), z.object({ timeout: z.literal(true) })]);
 
 const SEED = "data/customers.json"; // read-only: the app never writes customers
 let customers: Customer[] = JSON.parse(readFileSync(SEED, "utf8"));
@@ -52,8 +60,9 @@ function saveReminders(add: Reminder[]): void {
 }
 
 // shortcut: sessions live in memory (lost on restart, one process only), fine for a demo; move to Postgres for real use.
-const sessions = new Map<string, Session & { lang?: Lang }>();
-function remember(id: string, s: Session): void {
+type Sess = Session & { lang?: Lang; erix?: ErixSession; polled?: number };
+const sessions = new Map<string, Sess>();
+function remember(id: string, s: Sess): void {
   sessions.delete(id);
   sessions.set(id, s);
   if (sessions.size > 500) sessions.delete(sessions.keys().next().value!);
@@ -70,8 +79,35 @@ function visitor(c: Context): string {
   return forwarded && PRIVATE.test(ip) ? forwarded : ip;
 }
 
-type Status = 400 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
+type Status = 400 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
 const fail = (c: Context, status: Status, error: string, code: string) => c.json({ success: false, error, code }, status);
+
+// ERIX (Connect ERIX). Laptop only: the routes below and every ERIX tool answer only a request
+// from this machine itself. TRISHAR_ERIX_REMOTE=true, and nothing else, opens them to a tunnel.
+const erix = new ErixConnector({ apiBase: process.env.ERIX_API_BASE, connectUi: process.env.ERIX_CONNECT_UI });
+const ERIX_REMOTE = process.env.TRISHAR_ERIX_REMOTE === "true";
+const SID = /^[0-9a-f]{32}$/;
+let listenPort = PORT; // the real port once listening
+// Writing lead names in Telugu script asks Claude: it stops at the spend cap and its cost counts.
+naming.allowed = () => !limits.capped();
+naming.spent = (t) => limits.spend(cost.claude(t.input, t.output));
+// The Telugu voice reads a lead's name from Telugu script; the screen keeps ERIX's spelling.
+// Waits a moment for a name that is being written right now, never longer.
+const forVoice = async (speech: string, lang: Lang) => (lang === "te" ? (await namesReady(800), spokenNames(speech)) : speech);
+// From this machine itself: a loopback socket, a loopback Host, and none of the headers a
+// tunnel or proxy adds (cloudflared also connects from 127.0.0.1).
+const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
+function local(c: Context): boolean {
+  const host = (c.req.header("host") ?? "").replace(/:\d+$/, "").toLowerCase();
+  return (
+    LOOPBACK.test(getConnInfo(c).remote.address ?? "") &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(host) &&
+    !c.req.header("cf-connecting-ip") &&
+    !c.req.header("x-forwarded-for") &&
+    !c.req.header("forwarded")
+  );
+}
+const erixOpen = (c: Context) => ERIX_REMOTE || local(c);
 
 const app = new Hono();
 
@@ -92,14 +128,30 @@ app.get("/api/status", (c) => {
   });
 });
 
-// Pending follow-ups for the side panel, soonest due first. A phone leaves only as its last 4 digits.
-app.get("/api/pending", (c) => {
+// Pending follow-ups for the side panel, soonest due first: from ERIX when it is connected,
+// else the demo's own customers. A phone leaves only as its last digits.
+app.get("/api/pending", async (c) => {
   const now = new Date();
-  const pending = customers
+  const fromErix = erixOpen(c) && erix.status() !== "disconnected";
+  let list = customers;
+  let unreachable = false;
+  if (fromErix) {
+    try {
+      // With the page's session, the leads on this list are known to it: no search before "message Ravi".
+      const sid = c.req.header("x-session") ?? "";
+      const s: Sess | undefined = SID.test(sid) ? (sessions.get(sid) ?? {}) : undefined;
+      list = await erixPeople(erix, s ? (s.erix ??= {}) : {}, now);
+      if (s) remember(sid, s);
+    } catch {
+      list = []; // the ERIX card says why; demo customers are never shown as ERIX's
+      unreachable = true;
+    }
+  }
+  const pending = list
     .filter((x) => x.followUp)
-    .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te, phoneLast4: x.phone.slice(-4), due: istDate(now, x.dueInDays ?? 0) }))
+    .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te === x.name ? "" : x.name_te, phoneLast4: x.phone.replace(/\D/g, "").slice(-4), due: istDate(now, x.dueInDays ?? 0) }))
     .sort((a, b) => a.due.localeCompare(b.due));
-  return c.json({ success: true, pending });
+  return c.json({ success: true, pending, source: fromErix ? "erix" : "demo", unreachable });
 });
 
 // Starts the demo again: saved reminders cleared, conversations forgotten, customers re-read
@@ -165,8 +217,11 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   const notices: string[] = [];
   if (capped) notices.push("Today's spend limit is reached, so Trishar is in text-only demo mode until midnight.");
 
-  let text: string;
+  let text = "";
+  let timedOut = false;
   let voiced = false;
+  const began = Date.now();
+  let heardMs = 0; // speech to text
   if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
     if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing. Please type instead.", "VOICE_OFF");
     if (capped) return fail(c, 400, "Today's spend limit is reached. Please type instead.", "CAPPED");
@@ -186,40 +241,89 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     }
     if (!text) return fail(c, 422, "I couldn't hear any words. Tap the mic and speak again.", "NO_SPEECH");
     voiced = true;
+    heardMs = Date.now() - began;
   } else {
-    const parsed = TextBody.safeParse(await c.req.json().catch(() => null));
+    const parsed = TurnBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "Please send a message of 1 to 300 characters.", "BAD_TEXT");
-    text = parsed.data.text;
+    if ("timeout" in parsed.data) timedOut = true;
+    else text = parsed.data.text;
   }
 
   const now = new Date();
-  const s = sessions.get(sid) ?? {};
+  const s: Sess = sessions.get(sid) ?? {};
   const started = resets;
+  // ERIX takes part only for a request from this computer, and only once it was connected.
+  const open = erixOpen(c);
+  const withErix = open && erix.status() !== "disconnected";
+  if (timedOut && !(withErix && s.erix?.pending)) return fail(c, 409, "Nothing was waiting for an answer.", "NOTHING_WAITING");
   const answer = async (): Promise<{ status: 200 | 409 | 500; body: object }> => {
-    const u = await understand(text, now, Boolean(s.proposal), !capped);
+    const from = Date.now();
+    // "ok" or "yes" carries no language, and neither does the answer to "why should I call?":
+    // keep the one the owner was already using.
+    const lang: Lang = s.lang && (timedOut || neutral(text) || s.erix?.asking) ? s.lang : rules(text, now).lang;
+    const note = (did: Did) => record(ACTIVITY, text || "(no answer)", did, now);
+    const fixed = (key: string, more: Partial<Turn> = {}): Turn => ({ reply: erixSay(lang, key), lang, via: "rules", listen: null, tokens: { input: 0, output: 0 }, ...more });
+    let t: Turn | null = null; // ERIX's answer to this turn, when it has one
+    let connect = false;
+    let people = customers; // who Trishar's own list and reminders are about
+    let own: Understood | null = null;
+    // Connected already, with Claude to answer: "which workspace is connected?" is a question
+    // for ERIX, not a request to sign in again.
+    const asksErix = open && erix.status() === "connected" && claudeOn && !capped;
+    if (!timedOut && wantsConnect(text) && !asksErix) {
+      connect = open && erix.status() !== "connected";
+      t = fixed(!open ? "laptopOnly" : connect ? "connecting" : "connected");
+    } else if (withErix) {
+      try {
+        if (erix.status() === "reconnect") throw new ReconnectError();
+        const quick = timedOut ? null : fast(text, now);
+        // Trishar's own flow keeps the clear list and reminder phrases, and a reminder that is
+        // waiting for its yes. Without Claude it keeps everything, read by the keyword rules.
+        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || quick || capped || !claudeOn);
+        if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped, note);
+        if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
+        if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
+          people = await erixPeople(erix, (s.erix ??= {}), now);
+          note({ tool: "erix_followups_due", result: "read" });
+          t = null;
+        }
+      } catch (err) {
+        t = await erixFailed(err, lang, note);
+        if (own?.tokens) (t.tokens.input += own.tokens.input), (t.tokens.output += own.tokens.output); // Claude was used before ERIX failed
+      }
+    }
+    const u = t ? null : (own ?? (await understand(text, now, Boolean(s.proposal), !capped)));
     if (resets !== started) return { status: 409, body: { success: false, error: "The demo was reset. Please ask again.", code: "RESET" } };
-    if (u.tokens) limits.spend(cost.claude(u.tokens.input, u.tokens.output));
-    if (u.notice) notices.push(u.notice);
-    // "ok" or "yes" carries no language: keep the one the owner was already using.
-    if (s.lang && neutral(text)) u.intent.lang = s.lang;
-    s.lang = u.intent.lang;
+    const tokens = t?.tokens ?? u?.tokens;
+    if (tokens) limits.spend(cost.claude(tokens.input, tokens.output));
+    if (u?.notice) notices.push(u.notice);
 
     let saved = 0;
-    let reply;
-    try {
-      reply = respond(u.intent, s, now, customers, (r) => {
-        saveReminders(r);
-        saved = r.length;
-      });
-    } catch {
-      console.error("save: failed");
-      return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
+    let reply: Reply;
+    let said = lang; // the language the reply is spoken in
+    if (t) {
+      reply = t.reply;
+      said = t.lang;
+    } else {
+      if (s.lang && neutral(text)) u!.intent.lang = s.lang;
+      said = u!.intent.lang;
+      try {
+        reply = respond(u!.intent, s, now, people, (r) => {
+          saveReminders(r);
+          saved = r.length;
+        });
+      } catch {
+        console.error("save: failed");
+        return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
+      }
     }
+    s.lang = said;
+    if (withErix && !timedOut) recall((s.erix ??= {}), text, reply.display);
     remember(sid, s);
 
     let speechId: string | null = null;
-    if (voiceOn && !capped) {
-      speechId = startSpeech(reply.speech, u.intent.lang);
+    if (voiceOn && !capped && reply.speech) {
+      speechId = startSpeech(await forVoice(reply.speech, said), said);
       limits.spend(cost.tts(reply.speech.length, voice.model));
     }
     const body = {
@@ -228,19 +332,25 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       voiced,
       display: reply.display,
       speechId,
-      lang: u.intent.lang,
-      awaitingConfirm: Boolean(s.proposal),
+      lang: said,
+      awaitingConfirm: Boolean(s.proposal || s.erix?.pending),
       // The read-back as data, for the plan card: who and when, no phone numbers.
       plan: s.proposal ? { at: s.proposal.at, customers: s.proposal.customers.map(({ id, name, name_te }) => ({ id, name, name_te })) } : null,
       saved: saved > 0,
       savedCount: saved,
-      via: u.via,
+      via: t?.via ?? u!.via,
       notice: notices.join(" ") || null,
+      // ERIX: what was read back or done (for its card), and what the page does next.
+      erix: t ? { ask: t.ask ?? null, done: t.done ?? null, callId: t.callId ?? null } : null,
+      listen: t?.listen ?? null,
+      connect,
     };
+    // Times only, for the latency of a live turn: what was said never goes to the log.
+    console.log(`turn: ${voiced ? `heard in ${heardMs} ms, ` : ""}answered in ${Date.now() - from} ms (${body.via})`);
     return { status: 200, body };
   };
 
-  if (capped || !needsClaude(text, now)) {
+  if (capped || timedOut || !needsClaude(text, now)) {
     const { status, body } = await answer();
     return c.json(body, status);
   }
@@ -379,11 +489,130 @@ app.get("/api/voice-sample", async (c) => {
   }
 });
 
+// The ERIX card: connected or not, and when connected the workspace and what the owner
+// allowed, read fresh from ERIX. No token ever leaves the server.
+app.get("/api/connections/erix", async (c) => {
+  c.header("cache-control", "no-store");
+  if (!erixOpen(c)) return c.json({ success: true, available: false, state: "disconnected" });
+  if (erix.status() !== "connected") return c.json({ success: true, available: true, state: erix.status() });
+  try {
+    const me = await whoami(erix);
+    if (!me) throw new AppError(0);
+    return c.json({ success: true, available: true, state: "connected", workspace: me.workspace, actingAs: me.actingAs, permissions: me.scopes, limits: me.limits });
+  } catch (err) {
+    if (err instanceof ReconnectError) return c.json({ success: true, available: true, state: "reconnect" });
+    console.error(`erix: ${err instanceof AppError ? `HTTP ${err.status}` : "failed"}`);
+    return c.json({ success: true, available: true, state: "connected", unreachable: true });
+  }
+});
+
+// Starts sign-in: the page opens the address this answers. The session header keeps other
+// sites' forms from starting or ending a connection.
+app.post("/api/connections/erix/:action{connect|disconnect}", (c) => {
+  if (!SID.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  if (!erixOpen(c)) return fail(c, 403, "ERIX can be connected only on the computer that runs Trishar.", "LOCAL_ONLY");
+  if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
+  if (c.req.param("action") === "connect") return c.json({ success: true, url: erix.connect(`http://127.0.0.1:${listenPort}/erix/callback`) });
+  erix.disconnect();
+  for (const s of sessions.values()) delete s.erix; // nothing read back before can be confirmed after
+  record(ACTIVITY, "Disconnect (button)", { tool: "disconnect", result: "done" }, new Date());
+  console.log("erix: disconnected");
+  return c.json({ success: true });
+});
+
+// The owner's record of what Trishar did with ERIX, newest first. It holds lead names and
+// message text, so it is shown only on this computer.
+app.get("/api/activity", (c) => {
+  c.header("cache-control", "no-store");
+  if (!erixOpen(c)) return c.json({ success: true, available: false, entries: [] });
+  try {
+    return c.json({ success: true, available: true, entries: recent(ACTIVITY) });
+  } catch {
+    console.error("activity: unreadable");
+    return fail(c, 500, "Could not read the activity record.", "STORE_READ_FAILED");
+  }
+});
+
+// The result of the call this session started. The page asks every few seconds; `done` comes
+// with the spoken result, and with the note offer when notes are allowed.
+app.get("/api/erix/call", async (c) => {
+  c.header("cache-control", "no-store");
+  const sid = c.req.header("x-session") ?? "";
+  if (!SID.test(sid)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  if (!erixOpen(c)) return fail(c, 403, "ERIX works only on the computer that runs Trishar.", "LOCAL_ONLY");
+  const s = sessions.get(sid);
+  if (!s?.erix?.call) return fail(c, 404, "No call is being followed.", "NO_CALL");
+  const now = new Date();
+  // Not more often than every 2 seconds, and never while a turn of this session is running.
+  if (busy.has(sid) || now.getTime() - (s.polled ?? 0) < 2000) return c.json({ success: true, done: false });
+  s.polled = now.getTime();
+  busy.add(sid);
+  try {
+    const lang = s.lang ?? "en";
+    const t = await callCheck(erix, s.erix, lang, now, (did) => record(ACTIVITY, "(call result)", did, now));
+    if (!t) return c.json({ success: true, done: false });
+    if (t.tokens.input) limits.spend(cost.claude(t.tokens.input, t.tokens.output));
+    recall(s.erix, "", t.reply.display);
+    let speechId: string | null = null;
+    if (voiceOn && !limits.capped()) {
+      speechId = startSpeech(await forVoice(t.reply.speech, lang), lang);
+      limits.spend(cost.tts(t.reply.speech.length, voice.model));
+    }
+    return c.json({
+      success: true, done: true, display: t.reply.display, speechId, lang, awaitingConfirm: Boolean(s.erix.pending),
+      erix: { ask: t.ask ?? null, done: null, callId: null }, listen: t.listen,
+    });
+  } finally {
+    busy.delete(sid);
+  }
+});
+
+// ERIX sends the browser back here after the owner pressed Allow or Deny. Whatever
+// TRISHAR_ERIX_REMOTE says, only a request from this machine itself is accepted.
+const notice = (text: string, ok: boolean) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trishar and ERIX</title>
+<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;font:16px/1.5 Inter,system-ui,sans-serif;background:#f6f6f3;color:#15201c}main{max-width:420px;margin:24px;padding:24px;background:#fff;border-radius:14px;box-shadow:0 1px 2px rgb(15 23 20/6%),0 6px 16px rgb(15 23 20/8%)}b{display:block;margin-bottom:8px;color:${ok ? "#1d7a45" : "#b42318"}}a{display:inline-block;margin-top:16px;color:#0a7768}@media(prefers-color-scheme:dark){body{background:#0f1412;color:#e9eeeb}main{background:#171d1b}b{color:${ok ? "#4cc583" : "#ff8a80"}}a{color:#2bb39f}}</style>
+<main><b>${ok ? "ERIX connected ✓" : "ERIX is not connected"}</b>${text}<br><a href="/">Back to Trishar</a></main>${
+  // Connected: back to Trishar without a tap. The tab Trishar opened closes itself; one that cannot goes to the page.
+  ok ? '<script>setTimeout(function(){window.close();setTimeout(function(){location.replace("/")},300)},1500)</script>' : ""
+}`;
+app.get("/erix/callback", async (c) => {
+  c.header("cache-control", "no-store");
+  c.header("referrer-policy", "no-referrer");
+  if (!local(c)) return c.html(notice("Open this on the computer that runs Trishar.", false), 403);
+  try {
+    await erix.finish(new URL(c.req.url).searchParams);
+    record(ACTIVITY, "Connect ERIX", { tool: "connect", result: "done" }, new Date());
+    console.log("erix: connected");
+    return c.html(notice("Taking you back to Trishar…", true));
+  } catch (err) {
+    console.error(`erix: sign-in ${err instanceof ConnectError ? err.code : err instanceof AppError ? `HTTP ${err.status}` : "failed"}`);
+    return c.html(notice(err instanceof ConnectError ? err.message : "ERIX did not answer, so nothing was connected. Press Connect ERIX to try again.", false), 400);
+  }
+});
+
+// The answers for `npm run demo-check`. Only for this computer, whatever TRISHAR_ERIX_REMOTE
+// says: it names the workspace and spends a little on the voice and Claude checks.
+app.post("/api/demo-check", async (c) => {
+  c.header("cache-control", "no-store");
+  if (!SID.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id.", "BAD_SESSION");
+  if (!local(c)) return fail(c, 403, "The demo check runs only on the computer that runs Trishar.", "LOCAL_ONLY");
+  if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
+  if (!ready) return fail(c, 503, "Trishar is getting ready. Try again in a few seconds.", "NOT_READY");
+  const checks = await demoCheck(erix, { live: c.req.query("live") === "1", capped: limits.capped(), spend: (inr) => limits.spend(inr) });
+  return c.json({ success: true, checks });
+});
+
 app.get("/voices", (c) => c.redirect("/voices.html"));
 app.use("/*", serveStatic({ root: "./public" }));
 
-serve({ fetch: app.fetch, port: PORT }, (info) => {
+// IPv4 on purpose. ERIX returns the owner to http://127.0.0.1:<port>/erix/callback, and WSL2
+// passes Windows' 127.0.0.1 only to an IPv4 listener: Node's default ("::") is reachable from
+// a Windows browser as localhost, not as 127.0.0.1.
+serve({ fetch: app.fetch, port: PORT, hostname: "0.0.0.0" }, (info) => {
+  listenPort = info.port;
   console.log(`Trishar on http://localhost:${info.port}`);
+  console.log(`erix: ${erix.status()} (${erix.apiBase})`);
+  if (ERIX_REMOTE) console.warn("erix: TRISHAR_ERIX_REMOTE=true, so anyone who can open this page through a tunnel can use the ERIX connection");
   console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
   if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");
   console.log(`understanding: ${claudeOn ? "Claude, with quick rules for clear phrases" : "quick rules, ANTHROPIC_API_KEY missing"}`);
