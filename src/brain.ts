@@ -312,6 +312,10 @@ export const neutral = (text: string) => NEUTRAL.test(norm(text));
 /** True when this phrase will go to Claude (so the page can play a short filler meanwhile). */
 export const needsClaude = (text: string, now: Date) => claudeOn && !fast(text, now);
 
+// Something to do in ERIX. With a list or reminder word beside it ("Ravi ki follow-up kosam call
+// cheyyi", "… ani reminder message pampu") the phrase is still a request for ERIX, not Trishar's own list.
+const ACTION = /\b(call|whatsapp|message|msg|note|stage|pampu|pampali|pampandi|pampinchu)\b|కాల్|వాట్సా?ప్|మెసేజ్|నోట్|స్టేజ్|పంప/;
+
 /** The rules' answer when they are sure; null sends the message to Claude. */
 export function fast(text: string, now: Date): Intent | null {
   const s = norm(text);
@@ -319,6 +323,7 @@ export function fast(text: string, now: Date): Intent | null {
   const it = rules(text, now);
   if (it.intent === "confirm" || it.intent === "cancel") return words <= 3 ? it : null;
   if (NEG.test(s)) return null;
+  if (ACTION.test(s)) return null;
   if (it.intent === "list_pending") return words <= 10 ? it : null;
   if (it.intent === "set_reminder") return it.date && it.time && words <= 14 ? it : null;
   return null;

@@ -68,6 +68,21 @@ test("fast path answers only clear phrases; the rest goes to Claude", () => {
   assert.ok(neutral("ok") && neutral("Yes please") && !neutral("avunu"));
 });
 
+test("fast path leaves a request for ERIX alone, even with a list or reminder word in it", () => {
+  for (const said of [
+    "Ravi ki follow-up kosam call cheyyi",
+    "Ravi ki follow up message pampu",
+    "Asha follow-up note add cheyyi",
+    "Ravi pending payment gurinchi WhatsApp pampu",
+    "Ravi ki repu 10 ki appointment reminder call cheyyi",
+    "రవికి రేపు 10 గంటలకు visit ఉందని రిమైండర్ మెసేజ్ పంపు",
+  ]) {
+    assert.equal(fast(said, now), null, said);
+  }
+  assert.equal(fast("Pending follow-ups evariki unnayi", now)?.intent, "list_pending", "Trishar's own list stays quick");
+  assert.equal(fast("valla gurinchi repu udayam 10 ki gurthu cheyyi", now)?.intent, "set_reminder", "and so does its own reminder");
+});
+
 const ask = (intent: Intent["intent"], extra: Partial<Intent> = {}): Intent => ({ intent, date: null, time: null, lang: "en", ...extra });
 
 test("full flow: nothing is saved until the owner says yes", () => {
