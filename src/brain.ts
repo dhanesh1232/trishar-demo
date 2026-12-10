@@ -291,6 +291,15 @@ export const negative = (text: string) => NEG.test(norm(text)) || /pampaku|pampo
 /** A plain yes to a read-back that asks about sending or calling: "pampu", "send it", "cheyyi". */
 export const sendWord = (text: string) => !negative(text) && /\b(send|pampu|pampandi|pampinchu|cheyyi|cheyyandi)\b|పంపు|పంపండి|పంపించు|చేయి|చెయ్యి|చేయండి/.test(norm(text));
 
+// A yes to a read-back counts at once only when the whole phrase is yes words: "avunu", "sare pampu",
+// "ok send it". "Asha ki pampu" and "repu pampu" hold a send word and mean something else.
+const YES = new Set("yes yeah yep ok okay sure haan ha avunu avnu sare save confirm pettu send pampu pampandi pampinchu cheyyi cheyyandi అవును అవునండి సరే ఓకే హా యెస్ సేవ్ పెట్టు పంపు పంపండి పంపించు చేయి చెయ్యి చేయండి".split(" "));
+const YES_FILLER = new Set(["it", "please", "boss", "andi"]);
+export const plainYes = (text: string) => {
+  const words = norm(text).split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 4 && words.some((w) => YES.has(w)) && words.every((w) => YES.has(w) || YES_FILLER.has(w));
+};
+
 const norm = (text: string) => text.toLowerCase().normalize("NFC").replace(/[?!.,।]/g, " ").trim();
 // Speech-to-text writes English loanwords in Telugu script: రిమైండర్, సేవ్, మార్నింగ్.
 const REMIND = /remind|రిమైండ|gurthu|గుర్తు/; // రిమైండ, no virama: matches రిమైండర్ and రిమైండ్

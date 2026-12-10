@@ -176,6 +176,22 @@ test("Guard: no, silence and an unclear answer send nothing", async () => {
   assert.equal(erix.sent.length, 1, "another session's yes sends nothing");
 });
 
+test("Guard: a short phrase that only holds a send word is not a yes", async () => {
+  const s = sid();
+  // Another name, another day, another thing to send: each is a new wish, not a yes to Ravi's message.
+  for (const said of ["Asha ki pampu", "repu pampu", "template pampu"]) {
+    await readBack(s);
+    const r = await say(s, said);
+    assert.match(r.display, /అవును లేదా వద్దు/, `"${said}" is asked again`);
+    assert.equal(r.awaitingConfirm, true);
+    assert.equal(erix.sent.length, 0, `"${said}" sends nothing`);
+    await say(s, "vaddu");
+  }
+  await readBack(s);
+  assert.match((await say(s, "sare pampu")).display, /message పంపాను/, "a phrase of yes words only is a yes");
+  assert.equal(erix.sent.length, 1);
+});
+
 test("Guard: the model cannot confirm by itself, and disconnecting drops what was read back", async () => {
   const s = sid();
   fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Pay now", confirmToken: "ct_made_up", idempotencyKey: "x".repeat(12) } }];

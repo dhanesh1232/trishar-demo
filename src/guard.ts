@@ -3,7 +3,7 @@
 // changes something runs only after the owner's own yes in this session. The model proposes
 // tools and words; this file decides what happens.
 import type { Did } from "./activity.ts";
-import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, REMINDER_TOOL, rules, sendWord } from "./brain.ts";
+import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, plainYes, REMINDER_TOOL, rules, sendWord } from "./brain.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "./connectors/base.ts";
 import { callEndSaid, erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
 import { callResult, names, people, read, type CallEnded } from "./mark.ts";
@@ -149,14 +149,15 @@ async function problem(err: unknown, lang: Lang, tokens: Turn["tokens"], who = "
 }
 
 type Answer = "yes" | "no" | "other";
-// Is this a yes to what was read back? A no always wins. A short yes counts at once; a longer
-// sentence with a yes word in it ("ok, but first…") counts only when Claude also reads a yes.
+// Is this a yes to what was read back? A no always wins. A phrase of yes words only counts at
+// once; any other sentence with a yes word in it ("ok, but first…", "Asha ki pampu") counts only
+// when Claude also reads a yes.
 async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["tokens"]): Promise<Answer> {
   if (negative(text)) return "no";
   const heard = rules(text, now).intent;
   if (heard === "cancel") return "no";
+  if (plainYes(text)) return "yes";
   if (heard !== "confirm" && !sendWord(text)) return "other";
-  if (text.trim().split(/\s+/).length <= 3) return "yes";
   if (!claude) return "other";
   const u = await askClaude(text, now, true);
   if (u.tokens) (tokens.input += u.tokens.input), (tokens.output += u.tokens.output);
