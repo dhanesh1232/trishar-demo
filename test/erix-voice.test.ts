@@ -685,3 +685,10 @@ test("ERIX down or disconnected there: a plain spoken line, and no token or phon
 
   assert.doesNotMatch(app.logs(), /erixmcp_|ct_[0-9a-f]|\+•|Ravi|Asha/, "no token, confirm token, phone or lead name in the logs");
 });
+
+test("every Claude call leaves room for the model's thinking before its answer", () => {
+  // By now this file has made all four kinds of call: an intent, an ERIX turn, a refusal read, lead names.
+  const kinds = Object.entries(fake.room);
+  assert.equal(kinds.length, 4, `kinds of Claude call seen: ${kinds.map(([k]) => k).join(" | ")}`);
+  for (const [kind, maxTokens] of kinds) assert.ok(maxTokens >= 4096, `${kind}: max_tokens ${maxTokens}`);
+});

@@ -12,6 +12,9 @@ const MODEL = "claude-haiku-5-5"; // fast enough for a spoken turn
 // while also pays a one-time grammar compile (2.9 s measured), so the server makes that call
 // during its warm-up. After two tries the rules answer.
 const TIMEOUT_MS = 4000;
+// Haiku 5.5 thinks before it answers and that thinking counts toward max_tokens: with 1024 a
+// harder turn could run out before the reply and be dropped. Only tokens used are billed.
+const MAX_TOKENS = 4096;
 const IntentSchema = z.object({
   intent: z.enum(["list_pending", "set_reminder", "confirm", "cancel", "unknown"]),
   date: z.string().nullable(),
@@ -51,7 +54,7 @@ export async function askClaude(text: string, now: Date, awaitingConfirm: boolea
   try {
     const res = await client.messages.parse({
       model: MODEL,
-      max_tokens: 1024,
+      max_tokens: MAX_TOKENS,
       system: SYSTEM,
       output_config: { effort: "low", format: zodOutputFormat(IntentSchema) },
       messages: [
@@ -166,7 +169,7 @@ export function erixTalk(tools: ToolInfo[], now: Date, tokens: { input: number; 
     for (let tries = 1; ; tries++) {
       try {
         const res = await talker.messages.create(
-          { model: MODEL, max_tokens: 1024, system: ERIX_SYSTEM, tools: offered, output_config: { effort: "low" }, messages },
+          { model: MODEL, max_tokens: MAX_TOKENS, system: ERIX_SYSTEM, tools: offered, output_config: { effort: "low" }, messages },
           { timeout: Math.max(until - Date.now(), 1) },
         );
         tokens.input += res.usage.input_tokens;
@@ -217,7 +220,7 @@ export async function erixExplain(sentence: string): Promise<Explained | null> {
   try {
     const res = await client.messages.parse({
       model: MODEL,
-      max_tokens: 1024,
+      max_tokens: MAX_TOKENS,
       system: EXPLAIN,
       output_config: { effort: "low", format: zodOutputFormat(Explained) },
       messages: [{ role: "user", content: `Sentence:\n"""${sentence}"""` }],
@@ -251,7 +254,7 @@ export function learnNames(names: string[]): void {
     try {
       const res = await client.messages.parse({
         model: MODEL,
-        max_tokens: 1024,
+        max_tokens: MAX_TOKENS,
         system: WRITE,
         output_config: { effort: "low", format: zodOutputFormat(Written) },
         messages: [{ role: "user", content: JSON.stringify(fresh) }],

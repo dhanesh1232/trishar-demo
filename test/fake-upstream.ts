@@ -16,6 +16,7 @@ export type Fake = {
   explain: { kind: "daily_limit" | "reply_window" | "sales_consent" | "other"; telugu: string }; // its reading of a refusal sentence
   telugu: Record<string, string>; // lead names as "Claude" writes them in Telugu script
   spoken: string[]; // every text the voice was asked to say
+  room: Record<string, number>; // max_tokens of the newest "Claude" call, by the first words of its system prompt
   close: () => Promise<void>;
 };
 
@@ -35,6 +36,7 @@ export async function startFake(): Promise<Fake> {
     explain: { kind: "other", telugu: "ERIX ఇది చేయలేదు." },
     telugu: { "Ravi Kumar": "రవి కుమార్", "Asha Rao": "ఆశా రావు", "Imran Shaikh": "ఇమ్రాన్ షేక్" },
     spoken: [],
+    room: {},
   } as unknown as Fake;
   const server = createServer(async (req, res) => {
     const raw = await body(req);
@@ -61,6 +63,7 @@ export async function startFake(): Promise<Fake> {
       return res.end();
     }
     const asked = JSON.parse(raw.toString("utf8"));
+    fake.room[String(asked.system).slice(0, 24)] = asked.max_tokens;
     const reply = (content: object[], stop = "end_turn") =>
       res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
