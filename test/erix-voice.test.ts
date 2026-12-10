@@ -423,6 +423,18 @@ test("the result of a call: ERIX's code becomes one fixed Telugu line; an unknow
   assert.equal(callEndSaid("te", "nothing_like_this"), "call కాలేదు");
 });
 
+test("a call that was picked up with no word from the lead: said as picked up, and no summary is shown or saved", async () => {
+  const s = sid();
+  // What ERIX sends for such a call: completed, hung up, filed under no_answer, with a summary of a talk that never happened.
+  erix.callEnd = { status: "completed", endReason: "hangup", disposition: "no_answer", durationSec: 14 };
+  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Confirm the Saturday visit" } }];
+  await say(s, "Ravi ki call chesi Saturday visit gurinchi matladali");
+  await say(s, "avunu");
+  const over = await (await fetch(`${app.url}/api/erix/call`, { headers: { "x-session": s } })).json();
+  assert.equal(over.display, "Ravi Kumar call: phone ఎత్తారు, కానీ ఏమీ వినపడలేదు. Note add చేయనా?");
+  assert.equal(over.erix.ask.what, "Call result: they picked up, but nothing was heard.", "the made-up summary is not part of the note");
+});
+
 test("no words in the owner's mouth: a WhatsApp with nothing to say asks what to say", async () => {
   const s = sid();
   fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI } }];

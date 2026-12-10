@@ -240,6 +240,7 @@ const CALL_ENDS: Record<string, [en: string, te: string]> = {
   wrong_number: ["it was a wrong number", "అది wrong number"],
   hangup_without_report: ["the call ended, but no result came", "call అయింది, కానీ result రాలేదు"],
   // Nobody talked.
+  answered_silent: ["they picked up, but nothing was heard", "phone ఎత్తారు, కానీ ఏమీ వినపడలేదు"], // Trishar's own code, see callResult
   no_answer: ["they did not pick up", "phone ఎత్తలేదు"],
   timeout: ["they did not pick up", "phone ఎత్తలేదు"],
   busy: ["the line was busy", "line busy గా ఉంది"],
@@ -273,6 +274,8 @@ const CALL_ENDS: Record<string, [en: string, te: string]> = {
   not_called: ["the call did not go through", "call కాలేదు"],
 };
 const VAGUE = new Set(["completed", "hangup", "failed", "error", "not_called"]);
+/** No word came from the lead: a summary of such a call can only be made up, so none is shown or saved. */
+export const NOBODY_TALKED = new Set(["answered_silent", "no_answer", "timeout", "busy", "rejected", "cancel", "voicemail"]);
 
 /**
  * Which line tells how a call ended, from ERIX's codes in order of how exact they are. An exact

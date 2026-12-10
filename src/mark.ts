@@ -3,7 +3,7 @@
 // ERIX is checked for shape here before the rest of Trishar uses it.
 import { z } from "zod";
 import { Refused, type Connector } from "./connectors/base.ts";
-import { callEnd, istDate, type Customer } from "./flow.ts";
+import { callEnd, istDate, NOBODY_TALKED, type Customer } from "./flow.ts";
 
 type Data = Record<string, unknown>;
 
@@ -72,6 +72,7 @@ const Call = z.looseObject({
     outcome: z.string().nullish(),
     disposition: z.string().nullish(),
     endReason: z.string().nullish(),
+    durationSec: z.number().nullish().catch(null),
     untrustedSummary: z.string().nullish(),
   }),
 });
@@ -85,5 +86,10 @@ export async function callResult(app: Connector, callId: string): Promise<CallEn
   const c = parsed.data.call;
   if (!c.endedAt) return null;
   // Why it never rang says the most, then what came of the talk, then the bare status.
-  return { ...callEnd([c.endReason, c.outcome, c.disposition, c.status]), who: c.leadName?.trim() ?? "", summary: c.untrustedSummary?.trim() ?? "" };
+  const ended = callEnd([c.endReason, c.outcome, c.disposition, c.status]);
+  // ERIX files a call that was picked up, with no word from the lead, under no_answer. A completed
+  // call with a length did connect: Trishar says so, never "did not pick up".
+  const silent = ended.code === "no_answer" && c.status?.trim().toLowerCase() === "completed" && (c.durationSec ?? 0) > 0;
+  const code = silent ? "answered_silent" : ended.code;
+  return { code, unknown: ended.unknown, who: c.leadName?.trim() ?? "", summary: NOBODY_TALKED.has(code) ? "" : (c.untrustedSummary?.trim() ?? "") };
 }
