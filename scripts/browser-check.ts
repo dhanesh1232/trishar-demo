@@ -17,6 +17,8 @@ const SPEECH = "eval/audio/synth/en1~pooja.mp3";
 const audio = {
   speech: ff(["-i", SPEECH, "-af", "adelay=500|500,apad=pad_dur=3", "-ar", "48000", "-ac", "1"], "speech.wav"),
   noisySpeech: ff(["-i", SPEECH, "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.04:duration=7", "-filter_complex", "[0]adelay=500|500,volume=2[v];[v][1]amix=inputs=2:duration=longest", "-ar", "48000", "-ac", "1"], "noisy-speech.wav"),
+  // The same phrase with no quiet lead-in: the owner talks the moment the mic opens.
+  speechAtOnce: ff(["-i", SPEECH, "-af", "silenceremove=start_periods=1:start_threshold=-35dB,apad=pad_dur=3", "-ar", "48000", "-ac", "1"], "speech-at-once.wav"),
   silence: ff(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "8"], "silence.wav"),
   noise: ff(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.04:duration=8", "-ar", "48000"], "noise.wav"),
   // Two minutes of talk without a pause: a warbling tone that never goes quiet.
@@ -135,6 +137,20 @@ for (const [name, file] of [["Speech: stops by itself, shows Heard as, answers",
     }
   });
 }
+
+await check("Speech from the first moment: heard, not taken as room noise", async () => {
+  const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.speechAtOnce}%noloop`, "--use-fake-ui-for-media-stream"]);
+  try {
+    await talk(page);
+    await idle(page);
+    must((await page.locator("#log .me").count()) > 0, `nothing was sent; the page said: ${await last(page, "#log li")}`);
+    must(/^Heard as/.test((await last(page, "#log .me")) ?? ""), "no Heard as");
+    must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "no reply");
+    return "words in the first 0.3 s were sent to speech-to-text and answered";
+  } finally {
+    await browser.close();
+  }
+});
 
 await check("Two minutes of talk: stops at 15 s, still answers", async () => {
   const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.long}%noloop`, "--use-fake-ui-for-media-stream"]);

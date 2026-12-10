@@ -364,6 +364,9 @@
     // Listening: stop after this much quiet once speech has started, give up if no speech at
     // all, and never record past the limit Sarvam's quick transcription takes comfortably.
     const QUIET_MS = 900, NO_SPEECH_MS = 6000, MAX_MS = 15000, TURN_TIMEOUT_MS = 20000;
+    // The room's own level is never taken as louder than this: a word said the moment the mic
+    // opens ("avunu" right after a read-back) is speech, not the room.
+    const FLOOR_MAX = 0.04;
     // A read-back waits this long for a spoken yes or no; then it is cancelled.
     const CONFIRM_MS = 10000;
     const TZ = "Asia/Kolkata";
@@ -917,7 +920,7 @@
         meter.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((a, x) => a + x * x, 0) / samples.length);
         const t = performance.now() - started;
-        if (t < 300) floor = Math.max(floor ?? 0, level);
+        if (t < 300) floor = Math.min(Math.max(floor ?? 0, level), FLOOR_MAX);
         const loud = level > Math.max(0.015, (floor ?? 0) * 2.5);
         if (loud) (spoke = true), (quietSince = null);
         else if (spoke) quietSince ??= t;
