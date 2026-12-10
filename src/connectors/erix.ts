@@ -47,7 +47,8 @@ export class ErixConnector implements Connector {
 
   constructor(o: ErixOptions = {}) {
     this.apiBase = trim(o.apiBase || "https://api.ecodrix.com");
-    this.connectUi = trim(o.connectUi || "https://mcp.ecodrix.com");
+    // The approval page is on the console host; ERIX's own host for it (mcp.ecodrix.com) comes after the finale.
+    this.connectUi = trim(o.connectUi || "https://console.ecodrix.com");
     this.file = o.file ?? join(homedir(), ".trishar", "connections", "erix.json");
     this.now = o.now ?? Date.now;
     this.saved = this.read();

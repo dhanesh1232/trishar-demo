@@ -68,7 +68,7 @@ Optional settings, with their defaults (the live ERIX):
 
 ```
 ERIX_API_BASE=https://api.ecodrix.com
-ERIX_CONNECT_UI=https://mcp.ecodrix.com
+ERIX_CONNECT_UI=https://console.ecodrix.com
 TRISHAR_ERIX_REMOTE=false
 ```
 
