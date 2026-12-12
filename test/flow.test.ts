@@ -136,6 +136,8 @@ test("undo: only the last save, once, within five minutes; only a whole phrase, 
     "undo", "Undo cheyyi", "undo karo", "undo pannu", "venakki teesuko", "వెనక్కి తీసుకో", "wapas lo", "वापस लो", "take it back",
     // The owner's own words around the undo word, as heard in testing.
     "please undo it", "make it undo it", "make it undo", "can you undo that", "undo the last reminder", "please take it back", "undo karo please", "wapas le lo please",
+    // "okay" first was read as a yes before; it must be undo, never a confirm.
+    "okay undo it", "Okay, undo it.", "ok make it undo", "Trisha undo it",
   ]) {
     assert.equal(fast(said, now)?.intent, "undo", said);
   }
