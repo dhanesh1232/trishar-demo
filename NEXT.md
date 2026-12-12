@@ -44,9 +44,9 @@ Found by the founder's voice tests on 12 and 13 Dec 2026.
   can undo it with an ERIX tool. An action that fails any of the three still waits for a yes.
   - Setting a follow-up date in ERIX (crm_followups_set) passes: undo sets the old date back.
   - Adding a lead (crm_contacts_create) has no undo: ERIX has no tool to delete or archive a lead
-    (checked 13 Dec 2026 in Trishar's tool list and in the ERIX code). Founder decides: keep one yes for
-    a new lead, or ask the platform for an archive tool first. Also check that a new lead in ERIX does not
-    start an automatic WhatsApp to the customer.
+    (checked 13 Dec 2026 in Trishar's tool list and in the ERIX code). Decided 13 Dec 2026: a new lead
+    in ERIX waits for one yes, after the number check: "Dhanesh, 98787 45543. Save in ERIX?" Also check
+    that a new lead in ERIX does not start an automatic WhatsApp to the customer.
   - A note still waits for a yes: ERIX cannot delete a note. A stage move still waits: it may start ERIX automations.
 - New request: "Trishar, add Dhanesh lead with this number". Needs a decision before building:
   - Adding a lead in ERIX is a change in another app. See the rule above for when it runs at once.
