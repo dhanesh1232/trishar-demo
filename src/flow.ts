@@ -1,6 +1,6 @@
-// The one Trishar flow: list pending follow-ups, read back a reminder, save it only
-// after the owner says yes, and take the last save back on "undo". Replies are built here
-// from data, never written by the model, so the read-back always matches exactly what gets saved.
+// The one Trishar flow: list pending follow-ups, save a reminder (at once when Guard's table
+// allows it, else after a read-back and the owner's yes), and take the last save back on "undo".
+// Replies are built here from data, never written by the model, so they match what gets saved.
 import { randomUUID } from "node:crypto";
 import { shownWhen, spokenWhen } from "./words.ts";
 
@@ -100,6 +100,10 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `Done. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} saved. Say undo to take it back.`,
       (f) => `Done. I'll remind you ${f.when}. Say undo to take it back.`,
     ],
+    savedNow: [
+      (f) => `Done. A reminder for ${f.names}, ${f.when}. Say undo to take it back.`,
+      (f) => `Saved. I'll remind you about ${f.names}, ${f.when}. Say undo to take it back.`,
+    ],
     undone: [
       (f) => `Okay, taken back. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} removed.`,
       (f) => `Taken back. No reminder for ${f.names}.`,
@@ -139,6 +143,10 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
     done: [
       (f) => `Done. ${f.count} reminders save చేశాను. వెనక్కి కావాలంటే undo అనండి.`,
       (f) => `Done. ${f.when} గుర్తు చేస్తాను. వెనక్కి కావాలంటే undo అనండి.`,
+    ],
+    savedNow: [
+      (f) => `Done. ${f.names} కి, ${f.when} reminder పెట్టాను. వెనక్కి కావాలంటే undo అనండి.`,
+      (f) => `${f.when}, ${f.names} గురించి గుర్తు చేస్తాను. Save చేశాను. వెనక్కి కావాలంటే undo అనండి.`,
     ],
     undone: [(f) => `సరే, వెనక్కి తీసుకున్నాను. ${f.count} reminders తీసేశాను.`, (f) => `వెనక్కి తీసుకున్నాను. ${f.names} కి reminder లేదు.`],
     nothingToUndo: [() => "ఇప్పుడు వెనక్కి తీసుకోవడానికి ఏమీ లేదు.", () => "Undo చేయడానికి ఏమీ లేదు."],
@@ -311,8 +319,9 @@ export function callEnd(codes: unknown[]): { code: string; unknown: string } {
 }
 export const callEndSaid = (lang: Lang, code: string): string => (CALL_ENDS[code] ?? CALL_ENDS.failed)[lang === "te" ? 1 : 0];
 
-// `remove` takes back saved reminders by id; without it nothing can be undone.
-type Options = { rng?: () => number; remove?: (ids: string[]) => void };
+// `remove` takes back saved reminders by id; without it nothing can be undone. `atOnce` is Guard's
+// decision for a reminder: save it at once, or read it back and wait for a yes (the default).
+type Options = { rng?: () => number; remove?: (ids: string[]) => void; atOnce?: boolean };
 
 // `save` and `remove` must throw on failure: then the proposal or the undo stays and no "Done" is said.
 export function respond(
@@ -321,7 +330,7 @@ export function respond(
   now: Date,
   customers: Customer[],
   save: (reminders: Reminder[]) => void,
-  { rng = Math.random, remove }: Options = {},
+  { rng = Math.random, remove, atOnce = false }: Options = {},
 ): Reply {
   const lang = it.lang;
   const say = (key: string, chosen: Customer[] = [], at?: Date, range: Range = "all"): Reply => {
@@ -341,6 +350,15 @@ export function respond(
     };
   };
   const due = customers.filter((c) => c.followUp);
+  // One save for both paths; it is what "undo" takes back.
+  const saveNow = (chosen: Customer[], at: string, key: string): Reply => {
+    const createdAt = now.toISOString();
+    const rows = chosen.map((c) => ({ id: randomUUID(), customerId: c.id, customerName: c.name, at, createdAt }));
+    save(rows);
+    delete s.proposal;
+    s.undo = { ids: rows.map((r) => r.id), customers: chosen, at: now.getTime() };
+    return say(key, chosen, new Date(at));
+  };
 
   switch (it.intent) {
     case "list_pending": {
@@ -360,6 +378,8 @@ export function respond(
       const at = it.date && it.time ? istInstant(it.date, it.time) : null;
       if (!at) return say("askWhen");
       if (at <= now) return say("past");
+      // The reply names who and when, because nothing was read back before the save.
+      if (atOnce) return saveNow(targets, at.toISOString(), "savedNow");
       s.proposal = { customers: targets, at: at.toISOString() };
       return say("readBack", targets, at);
     }
@@ -371,12 +391,7 @@ export function respond(
         delete s.proposal;
         return say("past");
       }
-      const createdAt = now.toISOString();
-      const rows = chosen.map((c) => ({ id: randomUUID(), customerId: c.id, customerName: c.name, at, createdAt }));
-      save(rows);
-      delete s.proposal;
-      s.undo = { ids: rows.map((r) => r.id), customers: chosen, at: now.getTime() };
-      return say("done", chosen, new Date(at));
+      return saveNow(chosen, at, "done");
     }
 
     case "undo": {

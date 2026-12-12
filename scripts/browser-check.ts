@@ -251,7 +251,7 @@ await check("Autoplay refused (iOS rule, simulated): Play reply button, one tap 
   }
 });
 
-await check("Double tap on a quick reply sends one turn; yes twice saves once", async () => {
+await check("Double tap on a quick reply sends one turn; a reminder saves at once, once; Undo takes it back", async () => {
   const { browser, page } = await open();
   try {
     let turns = 0;
@@ -260,18 +260,19 @@ await check("Double tap on a quick reply sends one turn; yes twice saves once", 
     await idle(page);
     const fromDouble = turns;
     must(fromDouble === 1, `${fromDouble} turns sent`);
-    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am
-    await idle(page);
-    await page.click(".plan button >> text=Yes, save");
+    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am: Guard's table saves it at once
     await idle(page);
     const done = (await last(page, "#log .done")) ?? "";
-    must(/5 reminders saved/.test(done) && /10:00 AM/.test(done), `done card: ${done}`);
+    must(/5 reminders saved/.test(done) && /10:00 am/i.test(done) && /undo/i.test(done), `done card: ${done}`);
     await typeIn(page, "yes");
     await idle(page);
     const again = await last(page, "#log .bot");
-    must(/[Nn]othing/.test(again ?? ""), `second yes: ${again}`);
+    must(/[Nn]othing/.test(again ?? ""), `a yes after it: ${again}`);
     must((await page.locator("#count").textContent()) === "5", "saved count is not 5");
-    return `double tap sent ${fromDouble} turn; second yes: "${again}"; 5 reminders saved`;
+    await page.click("#log .done button >> text=Undo");
+    await idle(page);
+    must((await page.locator("#count").textContent()) === "0", "Undo left reminders saved");
+    return `double tap sent ${fromDouble} turn; a yes after it: "${again}"; 5 saved, then Undo left 0`;
   } finally {
     await browser.close();
   }
@@ -317,9 +318,7 @@ await check("Masked phone stays on one line at 320, 375, 1024 and 1440 px", asyn
 await check("Reset demo (from the phone's sheet): asks first, then reminders are cleared", async () => {
   const { browser, page } = await open();
   try {
-    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am
-    await idle(page);
-    await page.click(".plan button >> text=Yes, save");
+    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am, saved at once
     await idle(page);
     must((await page.locator("#count").textContent()) !== "0", "nothing saved to reset");
     let asked = "";

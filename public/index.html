@@ -566,6 +566,8 @@
       const tick = el("span", "tick");
       tick.innerHTML = ICON.tick;
       li.replaceChildren(tick, el("div", "", el("strong", "", `${r.savedCount} ${r.savedCount === 1 ? "reminder" : "reminders"} saved`), el("span", "", lastWhen ?? r.display)));
+      // Saved without asking, so taking it back is one tap as well as one word.
+      button(li, "Undo", () => turn("undo")).setAttribute("aria-label", "Undo this save");
       setTimeout(() => li.classList.add("settled"), 1400);
     }
 

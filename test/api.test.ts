@@ -162,24 +162,21 @@ test("text-to-speech failing or hanging: the text still arrives, audio fails fas
   reset();
 });
 
-test("yes with nothing pending, yes twice, cancel: saved exactly once", async () => {
+test("Guard's table: a reminder is saved at once, checked, exactly once; a yes or no after it saves nothing", async () => {
   reset();
   const s = sid();
   const turn = async (text: string) => (await say(app.url, s, text)).json();
   assert.match((await turn("yes")).display, /[Nn]othing/);
-  assert.equal((await turn("Set reminder for them tomorrow at 10 am")).awaitingConfirm, true);
-  assert.equal((await turn("no")).awaitingConfirm, false);
-  await turn("Set reminder for them tomorrow at 10 am");
-  const yes = await turn("yes");
-  assert.equal(yes.saved, true);
-  assert.match(yes.display, /^Done/);
-  const again = await turn("yes");
-  assert.equal(again.saved, false);
+  const done = await turn("Set reminder for them tomorrow at 10 am");
+  assert.equal(done.saved, true);
+  assert.equal(done.awaitingConfirm, false, "nothing waits for a yes");
+  assert.match(done.display, /^Done\. A reminder for .+, tomorrow .+ Say undo/, "the reply names who and when, then how to undo");
+  for (const after of ["yes", "no"]) assert.equal((await turn(after)).saved, false, after);
   const { reminders } = await (await fetch(`${app.url}/api/reminders`)).json();
   assert.equal(reminders.length, 5);
 });
 
-test("side panel and cards: pending shows only a phone's last 4 digits; the read-back carries its plan", async () => {
+test("side panel and cards: pending shows only a phone's last 4 digits; a saved reminder leaves no plan waiting", async () => {
   reset();
   const all = JSON.parse(readFileSync("data/customers.json", "utf8")) as { phone: string }[];
   const body = await (await fetch(`${app.url}/api/pending`)).text();
@@ -189,14 +186,10 @@ test("side panel and cards: pending shows only a phone's last 4 digits; the read
   assert.ok(pending.every((p: { phoneLast4: string }) => /^\d{4}$/.test(p.phoneLast4)));
   for (const { phone } of all) assert.ok(!body.includes(phone.slice(-10, -4)), "no more of a phone than its last 4 digits");
 
-  const s = sid();
-  const read = await (await say(app.url, s, "Set reminder for them tomorrow at 10 am")).json();
-  assert.equal(read.plan.customers.length, 5);
-  assert.deepEqual(Object.keys(read.plan.customers[0]).sort(), ["id", "name", "name_te"]);
-  assert.ok(!Number.isNaN(Date.parse(read.plan.at)));
-  const done = await (await say(app.url, s, "yes")).json();
-  assert.equal(done.plan, null);
-  assert.equal(done.savedCount, 5);
+  const done = await (await say(app.url, sid(), "Set reminder for them tomorrow at 10 am")).text();
+  for (const { phone } of all) assert.ok(!done.includes(phone.slice(-10, -4)), "the saved reply carries no phone number");
+  assert.equal(JSON.parse(done).plan, null);
+  assert.equal(JSON.parse(done).savedCount, 5);
 });
 
 test("double tap: a second turn for the same session while one is running is refused", async () => {
@@ -266,23 +259,22 @@ test("not ready until warm-up is done: health 503 and turns refused, then both o
   }
 });
 
-test("reset demo: reminders cleared, a waiting yes forgotten, session header needed, npm run reset works", async () => {
+test("reset demo: reminders cleared, a pending undo forgotten, session header needed, npm run reset works", async () => {
   reset();
   const s = sid();
   const reminders = async () => (await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length;
-  await say(app.url, s, "Set reminder for them tomorrow at 10 am");
-  await say(app.url, s, "yes");
-  assert.ok((await reminders()) > 0);
-  await say(app.url, s, "Set reminder for them tomorrow at 10 am"); // now waiting for a yes
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am"); // saved at once; undo would take it back
 
+  assert.ok((await reminders()) > 0);
   assert.equal((await fetch(`${app.url}/api/reset`, { method: "POST" })).status, 400, "no session header, no reset");
   assert.equal((await fetch(`${app.url}/api/reset`, { method: "POST", headers: { "x-session": sid() } })).status, 200);
   assert.equal(await reminders(), 0);
-  assert.match((await (await say(app.url, s, "yes")).json()).display, /[Nn]othing/, "the waiting read-back is gone");
+  const undo = await (await say(app.url, s, "undo")).json();
+  assert.match(undo.display, /[Nn]othing/, "the undo from before the reset is gone");
+  assert.equal(undo.undone, false);
   assert.equal((await (await fetch(`${app.url}/api/pending`)).json()).pending.length, 5, "seed customers intact");
 
   await say(app.url, s, "Set reminder for them tomorrow at 10 am");
-  await say(app.url, s, "yes");
   assert.match(execFileSync(process.execPath, ["scripts/reset.ts", app.url]).toString(), /Demo reset/);
   assert.equal(await reminders(), 0);
 });
@@ -327,10 +319,8 @@ test("undo by voice: the last save is taken off the disk, the page is told, and 
   const s = sid();
   const count = async () => (await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length;
   await say(app.url, s, "Set reminder for them tomorrow at 10 am");
-  await say(app.url, s, "yes");
   const before = await count();
-  await say(app.url, s, "Set reminder for them tomorrow at 10 am");
-  const done = await final(await say(app.url, s, "yes"));
+  const done = await final(await say(app.url, s, "Set reminder for them tomorrow at 10 am"));
   assert.match(done.display, /undo/i, "the owner is told how to take it back");
   assert.ok((await count()) > before);
   const undone = await final(await say(app.url, s, "undo"));
@@ -342,10 +332,10 @@ test("undo by voice: the last save is taken off the disk, the page is told, and 
   assert.equal(await count(), before);
 });
 
-test("a turn still running during a reset does not bring back its old read-back", async () => {
+test("a turn still running during a reset does not bring back its old undo", async () => {
   reset();
   const s = sid();
-  await say(app.url, s, "Set reminder for them tomorrow at 10 am"); // a read-back waits for yes
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am"); // saved; the session now holds its undo
   fake.mode.claude = "hang";
   const inFlight = say(app.url, s, "set a reminder for them").then(final); // goes to Claude, ~9 s
   await new Promise((r) => setTimeout(r, 300));
@@ -353,7 +343,7 @@ test("a turn still running during a reset does not bring back its old read-back"
   const r = await inFlight;
   assert.equal(r.code, "RESET");
   reset();
-  assert.match((await (await say(app.url, s, "yes")).json()).display, /[Nn]othing/, "the old read-back stayed gone");
+  assert.match((await (await say(app.url, s, "undo")).json()).display, /[Nn]othing/, "the old undo stayed gone");
   assert.equal((await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length, 0);
 });
 

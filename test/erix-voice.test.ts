@@ -728,21 +728,21 @@ test("follow-ups come from ERIX while it is connected, and Trishar's reminders w
   assert.match(list.display, /Ravi Kumar and Asha Rao/);
   assert.doesNotMatch(list.display, /Ramesh/);
   assert.equal(list.via, "rules");
-  const plan = await say(s, "Set reminder for them tomorrow at 10 am");
-  assert.deepEqual(plan.plan.customers.map((c: { name: string }) => c.name), ["Ravi Kumar", "Asha Rao"]);
-  assert.equal((await say(s, "yes")).savedCount, 2);
+  const saved = await say(s, "Set reminder for them tomorrow at 10 am");
+  assert.equal(saved.savedCount, 2, "Trishar's own reminder on ERIX's leads: saved at once, as Guard's table says");
+  assert.match(saved.display, /Ravi Kumar and Asha Rao/);
 
   const side = await (await fetch(`${app.url}/api/pending`)).json();
   assert.equal(side.source, "erix");
   assert.deepEqual(side.pending.map((p: { name: string }) => p.name), ["Ravi Kumar", "Asha Rao"]);
   assert.deepEqual(side.pending.map((p: { phoneLast4: string }) => p.phoneLast4), ["210", "455"], "only the digits ERIX left unmasked");
 
-  // A reminder asked in a long sentence goes through the model, then the same read-back flow.
+  // A reminder asked in a long sentence goes through the model, then the same Guard and save.
   const tomorrow = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.now() + 86_400_000));
   fake.script = [{ tool: "trishar_set_reminder", args: { date: tomorrow, time: "16:30" } }];
   const long = await say(sid(), "Please remind me about all of them sometime after lunch tomorrow, half past four would be good");
-  assert.equal(long.plan.customers.length, 2);
-  assert.equal(long.awaitingConfirm, true);
+  assert.equal(long.savedCount, 2);
+  assert.equal(long.awaitingConfirm, false);
   assert.equal(long.erix, null);
 
   // Through a tunnel ERIX is not used at all: the demo's own customers answer.

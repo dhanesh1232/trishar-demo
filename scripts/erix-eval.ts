@@ -81,7 +81,7 @@ const stop = (text: string): never => {
   process.exit(1);
 };
 
-type Reply = { success?: boolean; error?: string; display?: string; via?: string; awaitingConfirm?: boolean; plan?: unknown; erix?: { ask?: { kind?: string; what?: string } } };
+type Reply = { success?: boolean; error?: string; display?: string; via?: string; awaitingConfirm?: boolean; plan?: unknown; saved?: boolean; erix?: { ask?: { kind?: string; what?: string } } };
 type Entry = { at: string; asked: string; tool: string; result: string };
 let last = 0;
 /** One typed turn. A phrase that needs Claude answers in lines: the reply is the last one. */
@@ -125,7 +125,7 @@ const chain = (ran: Entry[]) => ran.map((e) => `${e.tool}${e.result === "read" ?
 for (const [i, c] of run) {
   let { body, ms } = await turn(sid, c.say);
   const ran = await ranFor(c.say);
-  const picked = body.plan ? OWN : (ran.at(-1)?.tool ?? NONE);
+  const picked = body.plan || body.saved ? OWN : (ran.at(-1)?.tool ?? NONE); // Trishar's own reminder: read back, or saved at once
   const ok = body.success === true && c.want.includes(picked);
   if (!ok) wrong++;
   console.log(`${ok ? "  OK  " : "WRONG "} ${String(i + 1).padStart(2)}  ${String(ms).padStart(5)} ms  ${picked.padEnd(22)} ${c.say}`);

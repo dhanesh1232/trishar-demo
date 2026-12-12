@@ -11,7 +11,7 @@ import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
 import { demoCheck } from "./demo-check.ts";
 import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
-import { awaited, callCheck, erixFailed, erixPeople, erixTurn, recall, type ErixSession, type Turn } from "./guard.ts";
+import { awaited, callCheck, erixFailed, erixPeople, erixTurn, level, recall, type ErixSession, type Turn } from "./guard.ts";
 import { cost, Limits } from "./limits.ts";
 import { whoami } from "./mark.ts";
 import {
@@ -57,6 +57,9 @@ function saveReminders(add: Reminder[]): void {
   mkdirSync(STORE_DIR, { recursive: true });
   writeFileSync(`${STORE}.tmp`, JSON.stringify([...loadReminders(), ...add], null, 2));
   renameSync(`${STORE}.tmp`, STORE);
+  // Strike's last state, verified: "Done" is said only when a fresh read finds every one.
+  const kept = new Set(loadReminders().map((r) => r.id));
+  if (!add.every((r) => kept.has(r.id))) throw new Error("save: reminders missing after writing");
 }
 
 // Undo: the same safe write, then a fresh read, so "taken back" is said only once they are gone.
@@ -329,14 +332,15 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         reply = respond(u!.intent, s, now, people, (r) => {
           saveReminders(r);
           saved = r.length;
-        }, { remove });
+        }, { remove, atOnce: level("reminder") === "ALLOW" });
       } catch {
         if (u!.intent.intent === "undo") {
           console.error("undo: failed");
           return { status: 500, body: { success: false, error: "I couldn't take the reminders back, so they are still saved. Please say undo again.", code: "UNDO_FAILED" } };
         }
         console.error("save: failed");
-        return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
+        const again = s.proposal ? "Please say yes again." : "Please ask again.";
+        return { status: 500, body: { success: false, error: `I couldn't save the reminders, so nothing was saved. ${again}`, code: "SAVE_FAILED" } };
       }
     }
     s.lang = said;

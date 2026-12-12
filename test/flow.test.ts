@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { clock, fast, neutral, rules } from "../src/brain.ts";
 import { istDate, respond, type Customer, type Intent, type Reminder, type Session } from "../src/flow.ts";
+import { level, LEVELS } from "../src/guard.ts";
 import { spokenWhen } from "../src/words.ts";
 
 const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
@@ -109,6 +110,25 @@ test("full flow: nothing is saved until the owner says yes", () => {
 
   assert.match(respond(ask("confirm"), s, now, customers, save).display, /[Nn]othing/);
   assert.equal(saved.length, 5, "saying yes twice saves once");
+});
+
+test("Guard's table: only an action with an undo runs at once; customers, other apps, money and anything new wait for a yes", () => {
+  assert.equal(level("reminder"), "ALLOW");
+  for (const action of ["whatsapp", "call", "stage", "note", "payment", "something_new"]) assert.equal(level(action), "ASK_APPROVAL", action);
+  for (const [action, l] of Object.entries(LEVELS)) assert.ok(l.decision !== "ALLOW" || l.undo, `${action} runs at once only with an undo`);
+  assert.throws(() => Object.assign(LEVELS.whatsapp, { decision: "ALLOW" }), TypeError, "no code can move a row while Trishar runs");
+  assert.equal(level("whatsapp"), "ASK_APPROVAL");
+
+  // With Guard's ALLOW the flow saves at once and names who and when; without it, it reads back.
+  const saved: Reminder[] = [];
+  const s: Session = {};
+  const now_ = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), s, now, customers, (r) => saved.push(...r), { atOnce: true });
+  assert.equal(saved.length, 5);
+  assert.equal(s.proposal, undefined);
+  assert.match(now_.display, /Ramesh.+tomorrow.+Say undo/);
+  const asked = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), {}, now, customers, (r) => saved.push(...r));
+  assert.equal(saved.length, 5, "the default still waits for a yes");
+  assert.match(asked.display, /\?$/);
 });
 
 test("undo: only the last save, once, within five minutes; only a whole phrase, in any of its forms", () => {

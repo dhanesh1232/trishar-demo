@@ -135,6 +135,26 @@ export function recall(s: ErixSession, owner: string, reply: string): void {
 /** Trishar's whole list of ERIX tools. Anything else ERIX lists is never offered to the model or run. */
 export const knows = (tool: string) => MARK.has(tool) || tool in STRIKE;
 
+// Guard's levels: one row per action that changes something. Fixed here in code, so neither the
+// model nor a data pack can move a row. ALLOW: done at once, checked, and taken back on "undo".
+// ASK_APPROVAL: read back, then done only after the owner's clear yes. An action missing from this
+// table (money, a new app) asks, and a row may say ALLOW only when the action has an undo.
+export type Decision = "ALLOW" | "DENY" | "ASK_APPROVAL" | "ASK_INFO";
+type Level = { decision: "ALLOW" | "ASK_APPROVAL"; undo: boolean; why: string };
+export const LEVELS: Readonly<Record<string, Level>> = {
+  reminder: { decision: "ALLOW", undo: true, why: "Trishar's own record; undo removes it" },
+  note: { decision: "ASK_APPROVAL", undo: false, why: "a change in ERIX, which cannot delete a note" },
+  stage: { decision: "ASK_APPROVAL", undo: false, why: "a change in ERIX" },
+  whatsapp: { decision: "ASK_APPROVAL", undo: false, why: "the customer reads it" },
+  call: { decision: "ASK_APPROVAL", undo: false, why: "the customer hears it" },
+};
+for (const [action, l] of Object.entries(LEVELS)) {
+  if (l.decision === "ALLOW" && !l.undo) throw new Error(`Guard: "${action}" cannot run at once without an undo`);
+  Object.freeze(l);
+}
+Object.freeze(LEVELS);
+export const level = (action: string): Level["decision"] => LEVELS[action]?.decision ?? "ASK_APPROVAL";
+
 /** The tools ERIX lists right now, by name: this turn's permissions. */
 async function permissions(app: Connector, need?: string) {
   const tools = (await app.tools()).filter((t) => knows(t.name));

@@ -53,10 +53,10 @@ for (const [width, height, scale] of [[375, 812, 2], [1440, 900, 1]] as const) {
   await settle(page);
   await page.waitForTimeout(700);
 
-  await type(page, "Set reminder for them tomorrow at 10 am");
-  await page.screenshot({ path: `${out}/${width}-3-plan.png` });
-  await type(page, "yes");
-  await page.screenshot({ path: `${out}/${width}-4-done.png` });
+  await type(page, "Set reminder for them tomorrow at 10 am"); // saved at once, with an Undo
+  await page.screenshot({ path: `${out}/${width}-3-saved.png` });
+  await type(page, "undo");
+  await page.screenshot({ path: `${out}/${width}-4-undone.png` });
   if (width === 375 && (await page.locator("#lists").isVisible())) {
     await page.click("#lists");
     await page.waitForTimeout(300);
