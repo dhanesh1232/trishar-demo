@@ -322,6 +322,26 @@ test("saved reminders and reset are laptop only: a phone on the same Wi-Fi talks
   assert.equal(await count(), saved, "nothing was deleted");
 });
 
+test("undo by voice: the last save is taken off the disk, the page is told, and a second undo removes nothing", async () => {
+  reset();
+  const s = sid();
+  const count = async () => (await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length;
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am");
+  await say(app.url, s, "yes");
+  const before = await count();
+  await say(app.url, s, "Set reminder for them tomorrow at 10 am");
+  const done = await final(await say(app.url, s, "yes"));
+  assert.match(done.display, /undo/i, "the owner is told how to take it back");
+  assert.ok((await count()) > before);
+  const undone = await final(await say(app.url, s, "undo"));
+  assert.equal(undone.undone, true);
+  assert.match(undone.display, /taken back/i);
+  assert.equal(await count(), before, "only the last save is gone");
+  const again = await final(await say(app.url, s, "undo"));
+  assert.equal(again.undone, false);
+  assert.equal(await count(), before);
+});
+
 test("a turn still running during a reset does not bring back its old read-back", async () => {
   reset();
   const s = sid();

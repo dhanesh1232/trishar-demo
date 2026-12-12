@@ -59,6 +59,14 @@ function saveReminders(add: Reminder[]): void {
   renameSync(`${STORE}.tmp`, STORE);
 }
 
+// Undo: the same safe write, then a fresh read, so "taken back" is said only once they are gone.
+function removeReminders(ids: string[]): void {
+  mkdirSync(STORE_DIR, { recursive: true });
+  writeFileSync(`${STORE}.tmp`, JSON.stringify(loadReminders().filter((r) => !ids.includes(r.id)), null, 2));
+  renameSync(`${STORE}.tmp`, STORE);
+  if (loadReminders().some((r) => ids.includes(r.id))) throw new Error("undo: reminders still saved");
+}
+
 // shortcut: sessions live in memory (lost on restart, one process only), fine for a demo; move to Postgres for real use.
 type Sess = Session & { lang?: Lang; erix?: ErixSession; polled?: number };
 const sessions = new Map<string, Sess>();
@@ -304,6 +312,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     if (u?.notice) notices.push(u.notice);
 
     let saved = 0;
+    let undone = 0;
     let reply: Reply;
     let said = lang; // the language the reply is spoken in
     if (t) {
@@ -313,11 +322,19 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       if (s.lang && neutral(text)) u!.intent.lang = s.lang;
       said = u!.intent.lang;
       try {
+        const remove = (ids: string[]) => {
+          removeReminders(ids);
+          undone = ids.length;
+        };
         reply = respond(u!.intent, s, now, people, (r) => {
           saveReminders(r);
           saved = r.length;
-        });
+        }, { remove });
       } catch {
+        if (u!.intent.intent === "undo") {
+          console.error("undo: failed");
+          return { status: 500, body: { success: false, error: "I couldn't take the reminders back, so they are still saved. Please say undo again.", code: "UNDO_FAILED" } };
+        }
         console.error("save: failed");
         return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
       }
@@ -343,6 +360,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       plan: s.proposal ? { at: s.proposal.at, customers: s.proposal.customers.map(({ id, name, name_te }) => ({ id, name, name_te })) } : null,
       saved: saved > 0,
       savedCount: saved,
+      undone: undone > 0,
       via: t?.via ?? u!.via,
       notice: notices.join(" ") || null,
       // ERIX: what was read back or done (for its card), and what the page does next.

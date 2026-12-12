@@ -111,6 +111,34 @@ test("full flow: nothing is saved until the owner says yes", () => {
   assert.equal(saved.length, 5, "saying yes twice saves once");
 });
 
+test("undo: only the last save, once, within five minutes; only a whole phrase, in any of its forms", () => {
+  for (const said of ["undo", "Undo cheyyi", "undo karo", "undo pannu", "venakki teesuko", "వెనక్కి తీసుకో", "wapas lo", "वापस लो", "take it back"]) {
+    assert.equal(fast(said, now)?.intent, "undo", said);
+  }
+  for (const said of ["undo the reminder for Ravi tomorrow", "I don't want to undo anything today"]) assert.notEqual(rules(said, now).intent, "undo", said);
+
+  const saveAndUndo = (later: number) => {
+    const s: Session = {};
+    let kept: Reminder[] = [{ id: "old", customerId: "c0", customerName: "Kept", at: "", createdAt: "" }];
+    const save = (r: Reminder[]) => kept.push(...r);
+    const remove = (ids: string[]) => (kept = kept.filter((r) => !ids.includes(r.id)));
+    respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), s, now, customers, save);
+    respond(ask("confirm"), s, now, customers, save);
+    assert.match(respond(ask("confirm"), s, now, customers, save).display, /[Nn]othing/);
+    return { kept: () => kept, undo: () => respond(ask("undo"), s, new Date(now.getTime() + later), customers, save, { remove }) };
+  };
+  const soon = saveAndUndo(60_000);
+  assert.equal(soon.kept().length, 6);
+  assert.match(soon.undo().display, /taken back/i);
+  assert.deepEqual(soon.kept().map((r) => r.id), ["old"], "the last save is gone; what was there before stays");
+  assert.match(soon.undo().display, /nothing/i, "a second undo removes nothing");
+
+  const late = saveAndUndo(6 * 60_000);
+  assert.match(late.undo().display, /nothing/i);
+  assert.equal(late.kept().length, 6, "after five minutes the reminders stay");
+  assert.match(respond(ask("undo"), {}, now, customers, () => {}).display, /nothing/i, "nothing saved, nothing to undo");
+});
+
 test("Telugu speech: Telugu script names, and the time as Sarvam should read it", () => {
   for (let i = 0; i < 6; i++) {
     const s: Session = {};

@@ -685,7 +685,7 @@
         heard(r);
         show(wait, r);
         if (r.notice) bubble("note", r.notice);
-        if (r.saved) loadReminders(true);
+        if (r.saved || r.undone) loadReminders(r.saved);
         if (r.erix?.done) loadErix(); // today's use changed
         if (!$("erix").hidden) loadActivity();
         if (r.erix?.callId) watchCall();

@@ -16,7 +16,7 @@ const TIMEOUT_MS = 4000;
 // harder turn could run out before the reply and be dropped. Only tokens used are billed.
 const MAX_TOKENS = 4096;
 const IntentSchema = z.object({
-  intent: z.enum(["list_pending", "set_reminder", "confirm", "cancel", "unknown"]),
+  intent: z.enum(["list_pending", "set_reminder", "confirm", "cancel", "undo", "unknown"]),
   date: z.string().nullable(),
   time: z.string().nullable(),
   lang: z.enum(["te", "en"]),
@@ -30,6 +30,7 @@ Pick one intent:
 - set_reminder: asks to set a reminder or follow-up for those customers ("them", "valla ki"). Put the day in date (YYYY-MM-DD, India time) and the clock time in time (HH:MM, 24-hour) when said, else null.
 - confirm: agrees to the action just read back (yes, ok, avunu, sare, haan, pettu, save it), in any language. Use it only when a reminder is waiting for confirmation, and only when the whole message agrees: a message that names another person, day or time, or asks for anything else, is unknown.
 - cancel: declines (no, vaddu, cancel, don't, wait), in any language.
+- undo: takes back what Trishar just saved ("undo", "venakki teesuko", "wapas lo", "undo pannu"), in any language. Use it only when the whole message asks for that.
 - unknown: anything else.
 
 Telugu numbers: okati/ఒకటి/ఒంటి 1, rendu/రెండు 2, moodu/మూడు 3, nalugu/నాలుగు 4, aidu/ఐదు 5, aaru/ఆరు 6, edu/ఏడు 7, enimidi/ఎనిమిది 8, tommidi/తొమ్మిది 9, padi/పది 10, padakondu/పదకొండు 11, pannendu/పన్నెండు 12. "-nnara"/"న్నర" adds half an hour (padinnara = 10:30). gantalaki/గంటలకు means "at ... o'clock". udayam/ఉదయం is morning, madhyahnam/మధ్యాహ్నం afternoon, sayantram/సాయంత్రం evening, ratri/రాత్రి night. repu/రేపు is tomorrow (repati/రేపటి: tomorrow's), ellundi/ఎల్లుండి the day after, eeroju/ఈరోజు today, ee vaaram/ఈ వారం this week, aalasyam/ఆలస్యం late. A bare hour from 7 to 11 means morning; 1 to 6 means afternoon or evening.
@@ -322,7 +323,11 @@ const norm = (text: string) => text.toLowerCase().normalize("NFC").replace(/[?!.
 const REMIND = /remind|రిమైండ|gurthu|గుర్తు/; // రిమైండ, no virama: matches రిమైండర్ and రిమైండ్
 const NEG = /\b(no|not|don'?t|dont|never|cancel|stop|wait|vaddu|kaadu|kadu|ledu)\b|వద్దు|కాదు|ఆపు/;
 // Words that carry no language: after "ok" the reply stays in the language already in use.
-const NEUTRAL = /^(ok|okay|yes|yeah|yep|no|nope|sure|save|cancel|done|haan|ha|hmm)( (ok|okay|yes|please|it|save))*$/;
+const NEUTRAL = /^(ok|okay|yes|yeah|yep|no|nope|sure|save|cancel|done|undo|haan|ha|hmm)( (ok|okay|yes|please|it|save))*$/;
+// Taking back the last save counts only as a whole phrase, so "undo" inside a request removes
+// nothing. The reply teaches "undo", so its mixes come first; Claude reads other languages.
+const UNDO =
+  /^(undo( (it|that|cheyyi|cheyyandi|cheyyu|karo|kar do|pannu|pannunga))?|take it back|venakki( (teesuko|teesko|tiskondi|teesukondi))?|వెనక్కి( తీసుకో| తీసుకోండి)?|(wapas|vapas) (lo|le lo|karo|kar do)|वापस (लो|ले लो|करो|कर दो))$/;
 
 export const neutral = (text: string) => NEUTRAL.test(norm(text));
 
@@ -338,7 +343,7 @@ export function fast(text: string, now: Date): Intent | null {
   const s = norm(text);
   const words = s.split(/\s+/).filter(Boolean).length;
   const it = rules(text, now);
-  if (it.intent === "confirm" || it.intent === "cancel") return words <= 3 ? it : null;
+  if (it.intent === "confirm" || it.intent === "cancel" || it.intent === "undo") return words <= 3 ? it : null;
   if (NEG.test(s)) return null;
   if (ACTION.test(s)) return null;
   if (it.intent === "list_pending") return words <= 10 ? it : null;
@@ -351,7 +356,7 @@ export function rules(text: string, now: Date): Intent {
   const s = norm(text);
   const lang: Lang =
     /[ఀ-౿]/.test(s) ||
-    /\b(evari|evaru|unnay|unnaru|repu|ellundi|avunu|vaddu|pettu|petti|cheyyi|cheyandi|sare|ledu|gantala|udayam|sayantram|valla|vaalla|vaaram|cheppu|eeroju|repati|aalasya|gaduvu)/.test(s) ||
+    /\b(evari|evaru|unnay|unnaru|repu|ellundi|avunu|vaddu|pettu|petti|cheyyi|cheyandi|sare|ledu|gantala|udayam|sayantram|valla|vaalla|vaaram|cheppu|eeroju|repati|aalasya|gaduvu|venakki)/.test(s) ||
     // Whole words of typed Telugu that the list above misses: "Ravi ki message pampali".
     /\b(ki|ku|ni|lo|tho|oka|gurinchi|kosam|kavali|emiti|enti|pampu|pampali|pampandi|pampinchu|pampaku|pampoddu|cheyyali|cheyyandi|chesi|marchu|marchali|matladali)\b/.test(s)
       ? "te"
@@ -363,7 +368,9 @@ export function rules(text: string, now: Date): Intent {
       : /today|eeroju|ivala|ఈ ?రోజు|ఇవాళ/.test(s)
         ? 0
         : null;
-  const intent: Intent["intent"] = REMIND.test(s)
+  const intent: Intent["intent"] = UNDO.test(s)
+    ? "undo"
+    : REMIND.test(s)
     ? "set_reminder"
     : /pending|follow|పెండింగ్|ఫాలో|baaki|బాకీ/.test(s)
       ? "list_pending"

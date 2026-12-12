@@ -1,13 +1,13 @@
 // The one Trishar flow: list pending follow-ups, read back a reminder, save it only
-// after the owner says yes. Replies are built here from data, never written by the
-// model, so the read-back always matches exactly what gets saved.
+// after the owner says yes, and take the last save back on "undo". Replies are built here
+// from data, never written by the model, so the read-back always matches exactly what gets saved.
 import { randomUUID } from "node:crypto";
 import { shownWhen, spokenWhen } from "./words.ts";
 
 export type Lang = "te" | "en";
 export type Range = "all" | "today" | "tomorrow" | "overdue" | "week";
 export type Intent = {
-  intent: "list_pending" | "set_reminder" | "confirm" | "cancel" | "unknown";
+  intent: "list_pending" | "set_reminder" | "confirm" | "cancel" | "undo" | "unknown";
   date: string | null; // YYYY-MM-DD, India time
   time: string | null; // HH:MM, 24-hour
   lang: Lang;
@@ -25,12 +25,15 @@ export type Session = {
   proposal?: { customers: Customer[]; at: string };
   listed?: string[]; // ids in the last list: who "them" means
   last?: Record<string, number>; // wording used last time, per reply
+  undo?: { ids: string[]; customers: Customer[]; at: number }; // the last save, until undone or UNDO_MS passes
 };
 /** `display` goes on the screen; `speech` goes to the voice. */
 export type Reply = { display: string; speech: string };
 
 const TZ = "Asia/Kolkata";
 const DAY_MS = 86_400_000;
+// Only the last save, and only for a short while: a late "undo" never removes reminders the owner has kept.
+const UNDO_MS = 5 * 60_000;
 
 export function istDate(now: Date, addDays = 0): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(now.getTime() + addDays * DAY_MS));
@@ -94,9 +97,14 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `So, ${f.when}, I'll remind you about ${f.names}. Should I go ahead?`,
     ],
     done: [
-      (f) => `Done. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} saved.`,
-      (f) => `Done. I'll remind you ${f.when}.`,
+      (f) => `Done. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} saved. Say undo to take it back.`,
+      (f) => `Done. I'll remind you ${f.when}. Say undo to take it back.`,
     ],
+    undone: [
+      (f) => `Okay, taken back. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} removed.`,
+      (f) => `Taken back. No reminder for ${f.names}.`,
+    ],
+    nothingToUndo: [() => "There's nothing to undo right now.", () => "Nothing to take back right now."],
     cancelled: [() => "Okay, cancelled. Nothing saved.", () => "No problem. I didn't save anything."],
     ok: [() => "Okay.", () => "Alright."],
     nothing: [
@@ -128,7 +136,12 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `సరే. ${f.names} కి, ${f.when} reminder పెడతాను. పెట్టనా?`,
       (f) => `${f.when}, ${f.names} గురించి గుర్తు చేస్తాను. Save చేయనా?`,
     ],
-    done: [(f) => `Done. ${f.count} reminders save చేశాను.`, (f) => `Done. ${f.when} గుర్తు చేస్తాను.`],
+    done: [
+      (f) => `Done. ${f.count} reminders save చేశాను. వెనక్కి కావాలంటే undo అనండి.`,
+      (f) => `Done. ${f.when} గుర్తు చేస్తాను. వెనక్కి కావాలంటే undo అనండి.`,
+    ],
+    undone: [(f) => `సరే, వెనక్కి తీసుకున్నాను. ${f.count} reminders తీసేశాను.`, (f) => `వెనక్కి తీసుకున్నాను. ${f.names} కి reminder లేదు.`],
+    nothingToUndo: [() => "ఇప్పుడు వెనక్కి తీసుకోవడానికి ఏమీ లేదు.", () => "Undo చేయడానికి ఏమీ లేదు."],
     cancelled: [() => "సరే, cancel చేశాను. ఏదీ save చేయలేదు.", () => "పర్లేదు. ఏమీ save చేయలేదు."],
     ok: [() => "సరే.", () => "ఓకే."],
     nothing: [
@@ -298,16 +311,17 @@ export function callEnd(codes: unknown[]): { code: string; unknown: string } {
 }
 export const callEndSaid = (lang: Lang, code: string): string => (CALL_ENDS[code] ?? CALL_ENDS.failed)[lang === "te" ? 1 : 0];
 
-type Options = { rng?: () => number };
+// `remove` takes back saved reminders by id; without it nothing can be undone.
+type Options = { rng?: () => number; remove?: (ids: string[]) => void };
 
-// `save` must throw on failure: then the proposal stays and no "Done" is said.
+// `save` and `remove` must throw on failure: then the proposal or the undo stays and no "Done" is said.
 export function respond(
   it: Intent,
   s: Session,
   now: Date,
   customers: Customer[],
   save: (reminders: Reminder[]) => void,
-  { rng = Math.random }: Options = {},
+  { rng = Math.random, remove }: Options = {},
 ): Reply {
   const lang = it.lang;
   const say = (key: string, chosen: Customer[] = [], at?: Date, range: Range = "all"): Reply => {
@@ -358,9 +372,22 @@ export function respond(
         return say("past");
       }
       const createdAt = now.toISOString();
-      save(chosen.map((c) => ({ id: randomUUID(), customerId: c.id, customerName: c.name, at, createdAt })));
+      const rows = chosen.map((c) => ({ id: randomUUID(), customerId: c.id, customerName: c.name, at, createdAt }));
+      save(rows);
       delete s.proposal;
+      s.undo = { ids: rows.map((r) => r.id), customers: chosen, at: now.getTime() };
       return say("done", chosen, new Date(at));
+    }
+
+    case "undo": {
+      const last = s.undo;
+      if (!last || now.getTime() - last.at > UNDO_MS || !remove) {
+        delete s.undo;
+        return say("nothingToUndo");
+      }
+      remove(last.ids);
+      delete s.undo;
+      return say("undone", last.customers);
     }
 
     case "cancel":
