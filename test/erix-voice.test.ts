@@ -731,6 +731,9 @@ test("follow-ups come from ERIX while it is connected, and Trishar's reminders w
   const saved = await say(s, "Set reminder for them tomorrow at 10 am");
   assert.equal(saved.savedCount, 2, "Trishar's own reminder on ERIX's leads: saved at once, as Guard's table says");
   assert.match(saved.display, /Ravi Kumar and Asha Rao/);
+  // With ERIX connected, an undo in the owner's own words stays with Trishar; ERIX's model has no undo.
+  const back = await say(s, "please undo it");
+  assert.equal(back.undone, true, "please undo it takes the reminders back");
 
   const side = await (await fetch(`${app.url}/api/pending`)).json();
   assert.equal(side.source, "erix");

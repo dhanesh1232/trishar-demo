@@ -325,9 +325,18 @@ const NEG = /\b(no|not|don'?t|dont|never|cancel|stop|wait|vaddu|kaadu|kadu|ledu)
 // Words that carry no language: after "ok" the reply stays in the language already in use.
 const NEUTRAL = /^(ok|okay|yes|yeah|yep|no|nope|sure|save|cancel|done|undo|haan|ha|hmm)( (ok|okay|yes|please|it|save))*$/;
 // Taking back the last save counts only as a whole phrase, so "undo" inside a request removes
-// nothing. The reply teaches "undo", so its mixes come first; Claude reads other languages.
-const UNDO =
-  /^(undo( (it|that|cheyyi|cheyyandi|cheyyu|karo|kar do|pannu|pannunga))?|take it back|venakki( (teesuko|teesko|tiskondi|teesukondi))?|వెనక్కి( తీసుకో| తీసుకోండి)?|(wapas|vapas) (lo|le lo|karo|kar do)|वापस (लो|ले लो|करो|कर दो))$/;
+// nothing. A phrase is undo when it holds an undo word (or "take … back") and every other word is
+// a filler: "please undo it", "make it undo", "undo karo please", "venakki teesuko". A name, a day or
+// a "don't" is not a filler, so "undo the reminder for Ravi" stays a request. Claude reads other languages.
+const UNDO_WORDS = new Set("undo venakki వెనక్కి wapas vapas वापस".split(" "));
+const UNDO_FILLER = new Set(
+  "please pls plz it that this make do just the last one now can you could take back reminder reminders save saved boss sir andi ji cheyyi cheyyandi cheyyu karo kar kardo pannu pannunga lo le teesuko teesko tiskondi teesukondi తీసుకో తీసుకోండి చేయి చేయండి लो ले करो कर दो".split(" "),
+);
+const undoPhrase = (s: string) => {
+  const words = s.split(/\s+/).filter(Boolean);
+  const said = words.some((w) => UNDO_WORDS.has(w)) || (words.includes("take") && words.includes("back"));
+  return said && words.length <= 7 && words.every((w) => UNDO_WORDS.has(w) || UNDO_FILLER.has(w));
+};
 
 export const neutral = (text: string) => NEUTRAL.test(norm(text));
 
@@ -343,7 +352,8 @@ export function fast(text: string, now: Date): Intent | null {
   const s = norm(text);
   const words = s.split(/\s+/).filter(Boolean).length;
   const it = rules(text, now);
-  if (it.intent === "confirm" || it.intent === "cancel" || it.intent === "undo") return words <= 3 ? it : null;
+  if (it.intent === "undo") return it; // the rule already takes only a whole undo phrase
+  if (it.intent === "confirm" || it.intent === "cancel") return words <= 3 ? it : null;
   if (NEG.test(s)) return null;
   if (ACTION.test(s)) return null;
   if (it.intent === "list_pending") return words <= 10 ? it : null;
@@ -368,7 +378,7 @@ export function rules(text: string, now: Date): Intent {
       : /today|eeroju|ivala|ఈ ?రోజు|ఇవాళ/.test(s)
         ? 0
         : null;
-  const intent: Intent["intent"] = UNDO.test(s)
+  const intent: Intent["intent"] = undoPhrase(s)
     ? "undo"
     : REMIND.test(s)
     ? "set_reminder"

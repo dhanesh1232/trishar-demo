@@ -132,7 +132,11 @@ test("Guard's table: only an action with an undo runs at once; customers, other 
 });
 
 test("undo: only the last save, once, within five minutes; only a whole phrase, in any of its forms", () => {
-  for (const said of ["undo", "Undo cheyyi", "undo karo", "undo pannu", "venakki teesuko", "వెనక్కి తీసుకో", "wapas lo", "वापस लो", "take it back"]) {
+  for (const said of [
+    "undo", "Undo cheyyi", "undo karo", "undo pannu", "venakki teesuko", "వెనక్కి తీసుకో", "wapas lo", "वापस लो", "take it back",
+    // The owner's own words around the undo word, as heard in testing.
+    "please undo it", "make it undo it", "make it undo", "can you undo that", "undo the last reminder", "please take it back", "undo karo please", "wapas le lo please",
+  ]) {
     assert.equal(fast(said, now)?.intent, "undo", said);
   }
   for (const said of ["undo the reminder for Ravi tomorrow", "I don't want to undo anything today"]) assert.notEqual(rules(said, now).intent, "undo", said);
