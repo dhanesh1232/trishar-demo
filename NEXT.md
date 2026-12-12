@@ -58,8 +58,20 @@ Found by the founder's voice tests on 12 and 13 Dec 2026.
     "Boss, that mobile number looks wrong. Can you say it again?" After two wrong tries it stops and asks
     the owner to type the number. "9878745543210" has 13 digits and is refused this way.
   - The activity log and the screen show only the last 4 digits of the number.
-  - A copy in Trishar's own memory, used when ERIX is off, means customer phone numbers stay on the
-    laptop. That needs a delete path and is a privacy risk; the founder decides.
+  - Founder's rule, 13 Dec 2026: when the other app cannot do it (ERIX not connected, the tool switched
+    off, or no such tool), Trishar saves it in its own memory instead and says so plainly:
+    "ERIX doesn't allow this right now, so I saved it in Trishar's memory." No work on the ERIX platform
+    for this.
+    - Only things that are records: a lead (name and number), a note, a follow-up date. A WhatsApp or a
+      call cannot be "saved": Trishar says nothing was sent, and offers a reminder to do it later.
+    - Trishar never says "saved in ERIX" for these. The screen marks them "In Trishar memory".
+    - Saved at once (Trishar's own record, so Guard allows it) and verified by reading back; "undo" and
+      "remove Dhanesh lead" delete it; Reset demo clears it. The number check above runs first.
+    - Nothing is copied to ERIX later by itself. Moving it to ERIX later is a change in another app and
+      waits for a yes.
+    - Privacy: customer names and phone numbers stay on the laptop, in one file readable only by its owner.
+      The activity log and the screen show only the last 4 digits.
+    - About 2 hours with tests, built on Memory plan B below.
   - About 2 to 3 hours with tests.
 - Memory across sessions: what was said and done before a reload is kept (activity, reminders), so an old
   reminder can be found, removed, or used again. This joins Memory plan B below. About 1 to 2 hours.
