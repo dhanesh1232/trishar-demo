@@ -270,7 +270,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     // Connected already, with Claude to answer: "which workspace is connected?" is a question
     // for ERIX, not a request to sign in again.
     const asksErix = open && erix.status() === "connected" && claudeOn && !capped;
-    if (!timedOut && wantsConnect(text) && !asksErix) {
+    if (!timedOut && wantsConnect(text, [erix.name, ...erix.heardAs]) && !asksErix) {
       connect = open && erix.status() !== "connected";
       t = fixed(!open ? "laptopOnly" : connect ? "connecting" : "connected");
     } else if (withErix) {
@@ -279,12 +279,15 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         const quick = timedOut ? null : fast(text, now);
         // Trishar's own flow keeps the clear list and reminder phrases, and a reminder that is
         // waiting for its yes. Without Claude it keeps everything, read by the keyword rules.
-        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || quick || capped || !claudeOn);
+        // A bare yes, no or ok with nothing of Trishar's own waiting answers the conversation:
+        // Claude reads it there, with what was said before. It can confirm nothing.
+        const ownQuick = quick && quick.intent !== "confirm" && quick.intent !== "cancel";
+        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || ownQuick || capped || !claudeOn);
         if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped, note);
         if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
         if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
           people = await erixPeople(erix, (s.erix ??= {}), now);
-          note({ tool: "erix_followups_due", result: "read" });
+          note({ tool: "erix_crm_followups_due", result: "read" });
           t = null;
         }
       } catch (err) {

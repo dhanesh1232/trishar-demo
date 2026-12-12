@@ -14,6 +14,7 @@ export type Fake = {
   script: Step[]; // the next ERIX steps, in order; after them it says "Okay."
   asked: { tools: string[]; last: string }[]; // each ERIX step: the tools it was offered and the newest message it got
   explain: { kind: "daily_limit" | "reply_window" | "sales_consent" | "other"; telugu: string }; // its reading of a refusal sentence
+  reads: Record<string, "confirm" | "cancel" | "unknown">; // its reading of a phrase the keyword rules do not know (another language), by the phrase
   telugu: Record<string, string>; // lead names as "Claude" writes them in Telugu script
   spoken: string[]; // every text the voice was asked to say
   room: Record<string, number>; // max_tokens of the newest "Claude" call, by the first words of its system prompt
@@ -34,6 +35,7 @@ export async function startFake(): Promise<Fake> {
     script: [],
     asked: [],
     explain: { kind: "other", telugu: "ERIX ఇది చేయలేదు." },
+    reads: {},
     telugu: { "Ravi Kumar": "రవి కుమార్", "Asha Rao": "ఆశా రావు", "Imran Shaikh": "ఇమ్రాన్ షేక్" },
     spoken: [],
     room: {},
@@ -88,9 +90,10 @@ export async function startFake(): Promise<Fake> {
       return reply([{ type: "text", text: JSON.stringify({ names: (JSON.parse(asked.messages[0].content) as string[]).map((latin) => ({ latin, telugu: fake.telugu[latin] ?? "" })) }) }]);
     // A refusal sentence from ERIX to read.
     if (String(asked.system).startsWith("You get one sentence from ERIX")) return reply([{ type: "text", text: JSON.stringify(fake.explain) }]);
-    // An intent: read the message out of the prompt and answer with the keyword rules.
+    // An intent: read the message out of the prompt and answer with the keyword rules, or as scripted in `reads`.
     const text = /"""([\s\S]*)"""/.exec(asked.messages[0].content)?.[1] ?? "";
-    reply([{ type: "text", text: JSON.stringify(rules(text, new Date())) }]);
+    const read = fake.reads[text.trim()];
+    reply([{ type: "text", text: JSON.stringify({ ...rules(text, new Date()), ...(read ? { intent: read } : {}) }) }]);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as { port: number };

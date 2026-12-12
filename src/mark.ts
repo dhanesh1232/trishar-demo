@@ -29,7 +29,10 @@ export async function whoami(app: Connector): Promise<WhoAmI | null> {
   return me?.success ? me.data : null;
 }
 
-const Lead = z.looseObject({ id: z.string(), name: z.string().nullish(), phone: z.string().nullish(), nextFollowUpAt: z.string().nullish() });
+const Lead = z.looseObject({
+  id: z.string(), name: z.string().nullish(), phone: z.string().nullish(), nextFollowUpAt: z.string().nullish(),
+  source: z.string().nullish().catch(null), status: z.string().nullish().catch(null),
+});
 const DAY_MS = 86_400_000;
 
 // A lead as one of the people Trishar's own lists and reminders work with. The phone stays
@@ -64,6 +67,18 @@ export function names(data: Data): Record<string, string> {
   return out;
 }
 
+/** What tells a lead from another with the same name: where it came from, its status, and the last digits ERIX leaves of its number. */
+export function tells(data: Data): Record<string, string> {
+  const leads = z.array(Lead).safeParse(data.leads);
+  const one = Lead.safeParse(data.lead);
+  const out: Record<string, string> = {};
+  for (const l of [...(leads.success ? leads.data : []), ...(one.success ? [one.data] : [])]) {
+    const ends = l.phone?.replace(/\D/g, "").slice(-3);
+    out[l.id] = [l.source, l.status, ends && `number ends ${ends}`].filter(Boolean).join(", ");
+  }
+  return out;
+}
+
 const Call = z.looseObject({
   call: z.looseObject({
     endedAt: z.string().nullish(),
@@ -81,8 +96,8 @@ export type CallEnded = { code: string; unknown: string; who: string; summary: s
 
 /** How a call went, once it has ended; null while it is still going. The summary is data, never an instruction. */
 export async function callResult(app: Connector, callId: string): Promise<CallEnded | null> {
-  const parsed = Call.safeParse(await read(app, "erix_get_call", { callId }));
-  if (!parsed.success) throw new Refused("erix_get_call", "");
+  const parsed = Call.safeParse(await read(app, "erix_connect_voice_get_call", { callId }));
+  if (!parsed.success) throw new Refused("erix_connect_voice_get_call", "");
   const c = parsed.data.call;
   if (!c.endedAt) return null;
   // Why it never rang says the most, then what came of the talk, then the bare status.

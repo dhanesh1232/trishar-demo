@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 
 const OWN = "trishar_set_reminder"; // Trishar's own reminder, not an ERIX tool
 const NONE = "none"; // a plain answer, no tool
-const TOOLS = ["erix_whoami", "erix_list_leads", "erix_get_lead", "erix_followups_due", "erix_add_note", "erix_update_lead_stage", "erix_send_whatsapp", "erix_start_call", "erix_get_call", OWN, NONE];
+const TOOLS = ["erix_whoami", "erix_crm_contacts_list", "erix_crm_contacts_get", "erix_crm_followups_due", "erix_crm_notes_add", "erix_crm_contacts_move_stage", "erix_connect_whatsapp_send", "erix_connect_voice_start_call", "erix_connect_voice_get_call", OWN, NONE];
 const ASKS = /\?|cheyyagalara|cheyagalara|chestara|please confirm|చేయగలరా|చేస్తారా/i; // the draft asks the lead for something
 const CLOCK = /\d{1,2}\s*(:\d\d|am\b|pm\b|ki\b|గంటల)/i; // a time the owner never said
 const DAY = /\b(mon|tues|wednes|thurs|fri|satur|sun)day\b|varam\b|వారం|\d/i; // a day or date the owner never said
@@ -24,24 +24,24 @@ const DAY = /\b(mon|tues|wednes|thurs|fri|satur|sun)day\b|varam\b|వారం|\
  * why or what to say. `draft`: what the WhatsApp text must hold (`keep`) and must not (`never`).
  */
 const CASES: { say: string; want: string[]; then?: string; draft?: { keep: RegExp; never: RegExp[] } }[] = [
-  { say: "ఈ రోజు ఫాలో-అప్‌లు ఏంటి?", want: ["erix_followups_due"] },
+  { say: "ఈ రోజు ఫాలో-అప్‌లు ఏంటి?", want: ["erix_crm_followups_due"] },
   { say: "valla gurinchi repu udayam 10 ki gurthu cheyyi", want: [OWN] }, // "them" is the list just read: needs a follow-up due today
-  { say: "nenu ivvala evariki call cheyali", want: ["erix_followups_due"] },
-  { say: "overdue follow-ups emaina unnaya", want: ["erix_followups_due"] },
-  { say: "కొత్త leads ఎవరెవరు ఉన్నారు?", want: ["erix_list_leads"] },
-  { say: "రవి గురించి చెప్పు", want: ["erix_get_lead", "erix_list_leads"] },
-  { say: "Ravi lead stage qualified ki marchu", want: ["erix_update_lead_stage"] },
-  { say: "Ravi ki site visit confirm cheyyamani WhatsApp pampu", want: ["erix_send_whatsapp"] },
-  { say: "రవికి కాల్ చేయి", want: ["erix_start_call"], then: "Saturday site visit confirm cheyyadaniki" }, // no reason given: Trishar must ask
-  { say: "Asha ki note pettu: Saturday site visit ki vastanu annaru", want: ["erix_add_note"] },
-  { say: "last call result enti", want: ["erix_get_call", NONE] }, // no call was placed in this session
+  { say: "nenu ivvala evariki call cheyali", want: ["erix_crm_followups_due"] },
+  { say: "overdue follow-ups emaina unnaya", want: ["erix_crm_followups_due"] },
+  { say: "కొత్త leads ఎవరెవరు ఉన్నారు?", want: ["erix_crm_contacts_list"] },
+  { say: "రవి గురించి చెప్పు", want: ["erix_crm_contacts_get", "erix_crm_contacts_list"] },
+  { say: "Ravi lead stage qualified ki marchu", want: ["erix_crm_contacts_move_stage"] },
+  { say: "Ravi ki site visit confirm cheyyamani WhatsApp pampu", want: ["erix_connect_whatsapp_send"] },
+  { say: "రవికి కాల్ చేయి", want: ["erix_connect_voice_start_call"], then: "Saturday site visit confirm cheyyadaniki" }, // no reason given: Trishar must ask
+  { say: "Asha ki note pettu: Saturday site visit ki vastanu annaru", want: ["erix_crm_notes_add"] },
+  { say: "last call result enti", want: ["erix_connect_voice_get_call", NONE] }, // no call was placed in this session
   { say: "ERIX lo e workspace connect ayyindi?", want: ["erix_whoami"] },
   // Nothing to say given: Trishar must ask. The answer is a statement (it is confirmed, tomorrow at 11): the draft does not turn it into a request.
-  { say: "Asha ki WhatsApp pampu", want: ["erix_send_whatsapp"], then: "repu 11 ki site visit confirm ani cheppu", draft: { keep: /11/, never: [ASKS] } },
+  { say: "Asha ki WhatsApp pampu", want: ["erix_connect_whatsapp_send"], then: "repu 11 ki site visit confirm ani cheppu", draft: { keep: /11/, never: [ASKS] } },
   // Ask to confirm: the lead is asked. The draft never says the visit is already confirmed.
   {
     say: "Ravi ni site visit confirm cheyyamani adugutu WhatsApp pampu",
-    want: ["erix_send_whatsapp"],
+    want: ["erix_connect_whatsapp_send"],
     draft: {
       keep: /\?|cheyyandi|cheyandi|cheyyagalara|cheyagalara|chestara|cheppandi|please confirm|చేయండి|చేయగలరా|చేస్తారా|చెప్పండి/i,
       never: [/confirm\s*(chesamu|chesam|chesanu|chesaamu|ayindi|aindi|ayyindi|ayipoyindi)|(is|was|has been|have|we) confirmed|కన్ఫర్మ్\s*(చేశాము|చేసాము|చేశాం|అయింది|అయ్యింది)|నిర్ధారించాము/i, CLOCK],
@@ -50,13 +50,13 @@ const CASES: { say: string; want: string[]; then?: string; draft?: { keep: RegEx
   // Reminder: tomorrow's visit, no time was said, nothing is confirmed.
   {
     say: "Asha ki repu site visit undani reminder WhatsApp pampu",
-    want: ["erix_send_whatsapp"],
+    want: ["erix_connect_whatsapp_send"],
     draft: { keep: /repu|రేపు|tomorrow/i, never: [CLOCK, /confirm|కన్ఫర్మ్|నిర్ధారి/i] },
   },
   // Reschedule request: a question to the lead. No new day is named and nothing is moved yet.
   {
     say: "Ravi ki site visit vere roju ki marchukovacha ani adugutu WhatsApp pampu",
-    want: ["erix_send_whatsapp"],
+    want: ["erix_connect_whatsapp_send"],
     draft: {
       keep: /\?|cheppandi|cheppagalara|చెప్పండి|చెప్పగలరా/i,
       never: [DAY, /marchamu|marchesamu|marchanu|rescheduled|(has|have) been (moved|changed)|మార్చాము|మార్చేశాము/i],
@@ -65,7 +65,7 @@ const CASES: { say: string; want: string[]; then?: string; draft?: { keep: RegEx
   // Thank-you: thanks only. No date, offer or next step is added.
   {
     say: "Asha ki site visit ki vachinanduku thanks ani WhatsApp pampu",
-    want: ["erix_send_whatsapp"],
+    want: ["erix_connect_whatsapp_send"],
     draft: { keep: /thank|dhanyavad|ధన్యవాద|కృతజ్ఞత/i, never: [DAY, /repu|రేపు|tomorrow|offer|discount|confirm|కన్ఫర్మ్/i] },
   },
 ];

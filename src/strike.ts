@@ -9,10 +9,10 @@ import { read } from "./mark.ts";
 type Args = Record<string, unknown>;
 export type Kind = "whatsapp" | "call" | "note" | "stage";
 export const STRIKE: Record<string, Kind> = {
-  erix_send_whatsapp: "whatsapp",
-  erix_start_call: "call",
-  erix_add_note: "note",
-  erix_update_lead_stage: "stage",
+  erix_connect_whatsapp_send: "whatsapp",
+  erix_connect_voice_start_call: "call",
+  erix_crm_notes_add: "note",
+  erix_crm_contacts_move_stage: "stage",
 };
 
 /** A Strike that waits for the owner's answer. */

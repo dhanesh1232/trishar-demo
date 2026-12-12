@@ -8,6 +8,9 @@ export type ConnectionState = "disconnected" | "connected" | "reconnect";
 
 export interface Connector {
   readonly id: string;
+  /** The app's name as the owner says it, and the ways speech-to-text is known to write it. */
+  readonly name: string;
+  readonly heardAs: readonly string[];
   /** Starts sign-in and returns the address to open in the owner's browser. */
   connect(redirectUri: string): string;
   status(): ConnectionState;

@@ -3,15 +3,15 @@
 // changes something runs only after the owner's own yes in this session. The model proposes
 // tools and words; this file decides what happens.
 import type { Did } from "./activity.ts";
-import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, plainYes, REMINDER_TOOL, rules, sendWord } from "./brain.ts";
+import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, plainNo, plainYes, REMINDER_TOOL, rules } from "./brain.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "./connectors/base.ts";
 import { callEndSaid, erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
-import { callResult, names, people, read, type CallEnded } from "./mark.ts";
+import { callResult, names, people, read, tells, type CallEnded } from "./mark.ts";
 import { carryOut, propose, STRIKE, type Kind, type Pending } from "./strike.ts";
 
 // Reading changes nothing, so these run without asking. A tool Trishar does not know is never
 // offered to the model, whatever ERIX lists.
-const MARK = new Set(["erix_whoami", "erix_list_leads", "erix_get_lead", "erix_followups_due", "erix_get_call"]);
+const MARK = new Set(["erix_whoami", "erix_crm_contacts_list", "erix_crm_contacts_get", "erix_crm_followups_due", "erix_connect_voice_get_call"]);
 // A yes counts for this long after the read-back. The page already cancels after 10 s of
 // silence; this is the server's own limit, for a page that never said so.
 const ANSWER_MS = 90_000;
@@ -22,7 +22,10 @@ const LEADS_MS = 10 * 60_000; // a lead found in this session needs no new searc
 /** What one session knows about ERIX. Kept in memory, gone on restart, reset or disconnect. */
 export type ErixSession = {
   pending?: Pending; // a Strike read back and waiting for the owner's answer
-  leads?: Record<string, { name: string; at: number }>; // lead names by id, as ERIX gave them, and when
+  // Lead names by id, as ERIX gave them, and when. `about` tells two leads with one name apart.
+  leads?: Record<string, { name: string; at: number; about?: string }>;
+  // The lead the conversation is about: the last one ERIX answered about alone, or the owner acted on.
+  focus?: string;
   // "why should I call?" waits for the owner's own words; with `goal` set the reason is known and
   // the question is "sales call or service call?"
   asking?: { tool: string; leadId: string; who: string; at: number; goal?: string };
@@ -72,17 +75,28 @@ const card = (p: Pending): Card => ({ kind: p.kind, who: p.who, what: p.what });
 // ERIX's answers go to the model as data: marked, and with "<" taken out, so nothing in a
 // note, a name or a customer's message can close the mark and pose as the owner.
 const wrap = (from: string, data: unknown) => `<erix_data from="${from}">${JSON.stringify(data).replaceAll("<", "‹").slice(0, 8000)}</erix_data>`;
-const known = (s: ErixSession) =>
-  wrap("leads seen so far", Object.entries(s.leads ?? {}).slice(-30).map(([id, l]) => ({ id, name: l.name }))) +
-  (s.asking ? `\n${wrap("Trishar just asked the owner", { question: "what to say on WhatsApp", leadId: s.asking.leadId, lead: s.asking.who })}` : "") +
-  (s.call ? `\n${wrap("call in progress", { callId: s.call.id, lead: s.call.who })}` : s.last ? `\n${wrap("last call", { callId: s.last.id, lead: s.last.who })}` : "") +
-  (s.recent?.length ? `\n${wrap("earlier in this conversation", s.recent)}` : "");
+const known = (s: ErixSession, app: Connector) => {
+  const seen = Object.entries(s.leads ?? {}).slice(-30);
+  // Two leads with one name: what tells them apart goes along, so the owner is asked once and the choice holds.
+  const shared = (name: string) => seen.filter(([, l]) => l.name.toLowerCase() === name.toLowerCase()).length > 1;
+  const focus = s.focus ? s.leads?.[s.focus] : undefined;
+  return (
+    // The app's name and how speech-to-text writes it: the owner's words are never rewritten, the model reads them with this.
+    `${wrap("connected application", { name: app.name, heardAs: app.heardAs })}\n` +
+    wrap("leads seen so far", seen.map(([id, l]) => ({ id, name: l.name, ...(l.about && shared(l.name) ? { about: l.about } : {}) }))) +
+    (focus ? `\n${wrap("lead in focus", { id: s.focus, name: focus.name })}` : "") +
+    (s.asking ? `\n${wrap("Trishar just asked the owner", { question: "what to say on WhatsApp", leadId: s.asking.leadId, lead: s.asking.who })}` : "") +
+    (s.call ? `\n${wrap("call in progress", { callId: s.call.id, lead: s.call.who })}` : s.last ? `\n${wrap("last call", { callId: s.last.id, lead: s.last.who })}` : "") +
+    (s.recent?.length ? `\n${wrap("earlier in this conversation", s.recent)}` : "")
+  );
+};
 
 /** Adds the leads in an answer from ERIX to what the session knows, and forgets the ones not seen for ten minutes. */
 function learn(s: ErixSession, data: Record<string, unknown> | null, now: number) {
   const leads = (s.leads ??= {});
   const found = data ? names(data) : {};
-  for (const [id, name] of Object.entries(found)) leads[id] = { name, at: now };
+  const about = data ? tells(data) : {};
+  for (const [id, name] of Object.entries(found)) leads[id] = { name, at: now, about: about[id] || leads[id]?.about };
   for (const [id, l] of Object.entries(leads)) if (now - l.at > LEADS_MS) delete leads[id];
   learnNames(Object.values(found)); // how to say them in Telugu, for the voice
   return leads;
@@ -118,9 +132,12 @@ export function recall(s: ErixSession, owner: string, reply: string): void {
   s.recent = [...(s.recent ?? []), ...(owner ? [`Owner: ${owner.slice(0, 300)}`] : []), `Trishar: ${reply.slice(0, 300)}`].slice(-6);
 }
 
+/** Trishar's whole list of ERIX tools. Anything else ERIX lists is never offered to the model or run. */
+export const knows = (tool: string) => MARK.has(tool) || tool in STRIKE;
+
 /** The tools ERIX lists right now, by name: this turn's permissions. */
 async function permissions(app: Connector, need?: string) {
-  const tools = (await app.tools()).filter((t) => MARK.has(t.name) || t.name in STRIKE);
+  const tools = (await app.tools()).filter((t) => knows(t.name));
   if (need && !tools.some((t) => t.name === need)) throw new NotAllowed(need);
   return tools;
 }
@@ -140,24 +157,22 @@ async function problem(err: unknown, lang: Lang, tokens: Turn["tokens"], who = "
   const reading = await erixExplain(err.sentence);
   if (reading) (tokens.input += reading.tokens.input), (tokens.output += reading.tokens.output);
   if (reading?.kind === "daily_limit") return erixSay(lang, "limit", {}, err.sentence);
-  if (reading?.kind === "reply_window" && err.tool === "erix_send_whatsapp") return erixSay(lang, "window", {}, err.sentence);
-  if (reading?.kind === "sales_consent" && err.tool === "erix_start_call") return erixSay(lang, "noSalesConsent", { who }, err.sentence);
+  if (reading?.kind === "reply_window" && err.tool === "erix_connect_whatsapp_send") return erixSay(lang, "window", {}, err.sentence);
+  if (reading?.kind === "sales_consent" && err.tool === "erix_connect_voice_start_call") return erixSay(lang, "noSalesConsent", { who }, err.sentence);
   if (lang === "te") return reading?.telugu ? { display: `${reading.telugu} (${err.sentence})`, speech: reading.telugu } : erixSay(lang, "refused", {}, err.sentence);
-  // Spoken without the parts meant for a program ("Use erix_list_leads to find valid ids.").
+  // Spoken without the parts meant for a program ("Use erix_crm_contacts_list to find valid ids.").
   const spoken = err.sentence.split(/(?<=[.!?])\s+/).filter((part) => !/erix_\w+/.test(part)).join(" ");
   return { display: err.sentence, speech: spoken || erixSay(lang, "refused").speech };
 }
 
 type Answer = "yes" | "no" | "other";
 // Is this a yes to what was read back? A no always wins. A phrase of yes words only counts at
-// once; any other sentence with a yes word in it ("ok, but first…", "Asha ki pampu") counts only
-// when Claude also reads a yes.
+// once. Anything else, in any language ("haan bhej do", "nahi", "ok, but first…", "Asha ki
+// pampu"), counts only as Claude reads it: a yes, a no, or neither.
 async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["tokens"]): Promise<Answer> {
   if (negative(text)) return "no";
-  const heard = rules(text, now).intent;
-  if (heard === "cancel") return "no";
+  if (rules(text, now).intent === "cancel") return "no";
   if (plainYes(text)) return "yes";
-  if (heard !== "confirm" && !sendWord(text)) return "other";
   if (!claude) return "other";
   const u = await askClaude(text, now, true);
   if (u.tokens) (tokens.input += u.tokens.input), (tokens.output += u.tokens.output);
@@ -223,26 +238,28 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
         return turn(erixSay(lang, "hoursClosed", { who: p.closed }), { via });
       }
       leads[leadId] ??= { name: p.who, at: now.getTime() };
+      s.focus = leadId;
       s.pending = p;
       log({ tool: p.tool, result: "asked", who: p.who, what: p.what });
       return turn(erixSay(lang, ASK[p.kind], { who: p.who, what: p.what, kind: String(p.args.purpose ?? "").replaceAll("_", " ") }), { via, listen: "confirm", ask: card(p) });
     };
     // A call goes to the read-back only with its kind. Not clear from the owner's words: Trishar asks, never guesses.
     const callOrAsk = async (leadId: string, who: string, goal: string, purpose: CallKind | null, via: Turn["via"]): Promise<Turn> => {
-      if (purpose) return await readBack("erix_start_call", { leadId, goal, purpose }, via);
-      s.asking = { tool: "erix_start_call", leadId, who, at: now.getTime(), goal };
-      log({ tool: "erix_start_call", result: "question", who, what: "sales or service?" });
+      if (purpose) return await readBack("erix_connect_voice_start_call", { leadId, goal, purpose }, via);
+      s.asking = { tool: "erix_connect_voice_start_call", leadId, who, at: now.getTime(), goal };
+      log({ tool: "erix_connect_voice_start_call", result: "question", who, what: "sales or service?" });
       return turn(erixSay(lang, "whichCall"), { via, listen: "more" });
     };
     if (asking) {
-      if (negative(said.text) || rules(said.text, now).intent === "cancel") {
+      // Only a whole no drops the question: the owner's answer is free words, and a reason may hold a no-word.
+      if (plainNo(said.text)) {
         log({ tool: asking.tool, result: "cancelled", answer: "no", who: asking.who });
         return turn(erixSay(lang, "cancelled"));
       }
       // Why to call: the owner's answer is the goal, word for word, and its words name the kind of
       // call. Which kind of call: the answer names it. What to say on WhatsApp goes on to the model
       // below, which writes the customer's message from the answer.
-      if (asking.tool === "erix_start_call") {
+      if (asking.tool === "erix_connect_voice_start_call") {
         await permissions(app, asking.tool);
         return await callOrAsk(asking.leadId, asking.who, asking.goal ?? said.text.trim().slice(0, 500), callKind(said.text), "rules");
       }
@@ -252,7 +269,7 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
     const tools = await permissions(app);
     const allowed = new Set(tools.map((t) => t.name));
     const talk = claude ? erixTalk(tools, now, tokens) : null;
-    const before = known(s);
+    const before = known(s, app);
     delete s.asking;
     if (!talk) return turn(erixSay(lang, "lost"));
     let move = await talk.ask(said.text, before);
@@ -288,7 +305,8 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
           // model's own reading counts only when it is the stricter one: it can say sales, never service.
           const goal = kind === "call" && !wordless ? String(args.goal).trim().slice(0, 500) : "";
           const purpose = goal ? (args.purpose === "sales" ? "sales" : callKind(`${goal} ${said.text}`)) : null;
-          if ((unnamed || wordless || (kind === "call" && !purpose)) && !leads[leadId] && allowed.has("erix_get_lead")) learn(s, await read(app, "erix_get_lead", { leadId }), now.getTime());
+          if ((unnamed || wordless || (kind === "call" && !purpose)) && !leads[leadId] && allowed.has("erix_crm_contacts_get")) learn(s, await read(app, "erix_crm_contacts_get", { leadId }), now.getTime());
+          if (leads[leadId]) s.focus = leadId; // the lead the owner is acting on: the next "him" is this one
           if (wordless) {
             const who = leads[leadId]?.name;
             if (!who) throw new Refused(call.name, "");
@@ -304,7 +322,7 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
           }
           return await readBack(call.name, args, "claude");
         }
-        if (call.name === "erix_get_call") {
+        if (call.name === "erix_connect_voice_get_call") {
           // How a call went is never worded by the model: the same fixed lines as the result Trishar reports itself.
           const ended = await callResult(app, String(call.args.callId ?? ""));
           log({ tool: call.name, result: "read", ...(ended ? { who: ended.who, what: ended.unknown || ended.code } : {}) });
@@ -312,6 +330,8 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
         }
         const data = await read(app, call.name, call.args);
         learn(s, data, now.getTime());
+        const [only, ...more] = Object.keys(names(data));
+        if (only && !more.length) s.focus = only; // ERIX answered about one lead: the conversation is about them now
         results.push({ id: call.id, content: wrap(call.name, data) });
         log({ tool: call.name, result: "read" });
         sawData = true;
@@ -330,8 +350,8 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
 
 /** The owner's follow-ups in ERIX, as the people Trishar's own list and reminder flow work on. */
 export async function erixPeople(app: Connector, s: ErixSession, now: Date): Promise<Customer[]> {
-  await permissions(app, "erix_followups_due");
-  const data = await read(app, "erix_followups_due", { when: "all", limit: 25 });
+  await permissions(app, "erix_crm_followups_due");
+  const data = await read(app, "erix_crm_followups_due", { when: "all", limit: 25 });
   learn(s, data, now.getTime());
   return people(data, now);
 }
@@ -362,12 +382,12 @@ export async function callCheck(app: Connector, s: ErixSession, lang: Lang, now:
     const ended = await callResult(app, call.id);
     if (!ended) return null;
     delete s.call;
-    log({ tool: "erix_get_call", result: "read", who: call.who, what: ended.unknown || ended.code });
+    log({ tool: "erix_connect_voice_get_call", result: "read", who: call.who, what: ended.unknown || ended.code });
     const tools = await permissions(app);
-    if (!tools.some((t) => t.name === "erix_add_note")) return turn(resultLine(lang, "callDone", call.who, ended, ended.summary));
+    if (!tools.some((t) => t.name === "erix_crm_notes_add")) return turn(resultLine(lang, "callDone", call.who, ended, ended.summary));
     // The note is the owner's record in ERIX: plain English, with ERIX's code when Trishar has no line for it.
     const content = `Call result: ${callEndSaid("en", ended.code)}${ended.unknown ? ` (${ended.unknown})` : ""}.${ended.summary ? ` ${ended.summary}` : ""}`.slice(0, 5000);
-    const p = await propose(app, "erix_add_note", { leadId: call.leadId, content }, call.who, now.getTime());
+    const p = await propose(app, "erix_crm_notes_add", { leadId: call.leadId, content }, call.who, now.getTime());
     if ("closed" in p) return turn(resultLine(lang, "callDone", call.who, ended, ended.summary));
     s.pending = p;
     log({ tool: p.tool, result: "asked", who: p.who, what: p.what });

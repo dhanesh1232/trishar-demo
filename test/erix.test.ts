@@ -85,21 +85,21 @@ test("tokens live in one file only the owner can read, and are found again after
 
 test("the tool list follows the permissions that are on right now", async () => {
   const { app } = await connected();
-  assert.equal((await app.tools()).length, 9);
+  assert.equal((await app.tools()).length, 11);
   erix.scopes = new Set(["crm:read"]);
-  assert.deepEqual((await app.tools()).map((t) => t.name).sort(), ["erix_followups_due", "erix_get_lead", "erix_list_leads", "erix_whoami"]);
+  assert.deepEqual((await app.tools()).map((t) => t.name).sort(), ["erix_crm_contacts_get", "erix_crm_contacts_list", "erix_crm_followups_due", "erix_whoami"]);
 });
 
 test("a tool call hands back data, or a refusal with ERIX's sentence", async () => {
   const { app } = await connected();
-  const list = await app.callTool("erix_list_leads", { query: "ravi" });
+  const list = await app.callTool("erix_crm_contacts_list", { query: "ravi" });
   assert.equal(list.isError, false);
   assert.deepEqual((list.data?.leads as { id: string }[]).map((l) => l.id), [LEADS[0].id]);
-  const missing = await app.callTool("erix_get_lead", { leadId: "nope" });
+  const missing = await app.callTool("erix_crm_contacts_get", { leadId: "nope" });
   assert.deepEqual([missing.isError, missing.data], [true, null]);
   assert.match(missing.text, /Lead not found/);
   erix.scopes = new Set(["crm:read"]);
-  assert.equal((await app.callTool("erix_send_whatsapp", { leadId: LEADS[0].id, text: "hi" })).isError, true, "a tool that is switched off is refused");
+  assert.equal((await app.callTool("erix_connect_whatsapp_send", { leadId: LEADS[0].id, text: "hi" })).isError, true, "a tool that is switched off is refused");
 });
 
 test("an access token about to run out is refreshed first, once, and the new pair is saved", async () => {
@@ -108,7 +108,7 @@ test("an access token about to run out is refreshed first, once, and the new pai
   clock += 3600_000; // an hour later
   const [a, b] = await Promise.all([app.callTool("erix_whoami", {}), app.tools()]);
   assert.equal(a.isError, false);
-  assert.equal(b.length, 9);
+  assert.equal(b.length, 11);
   assert.deepEqual(erix.grants, ["authorization_code", "refresh_token"], "two calls at once share one refresh");
   const second = JSON.parse(readFileSync(file, "utf8"));
   assert.notEqual(second.accessToken, first.accessToken);

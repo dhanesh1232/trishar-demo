@@ -21,6 +21,11 @@ const sid = () => randomBytes(16).toString("hex");
 const TUNNEL = { "cf-connecting-ip": "203.0.113.9" }; // what a request through cloudflared carries
 const RAVI = LEADS[0].id;
 const NOT_ALLOWED = /hasn't given me this permission|ఈ permission ఇవ్వలేదు/;
+// All the model is ever offered, sorted: the 9 ERIX tools Trishar knows and its own two.
+const OFFERED = [
+  "erix_connect_voice_get_call", "erix_connect_voice_start_call", "erix_connect_whatsapp_send", "erix_crm_contacts_get", "erix_crm_contacts_list",
+  "erix_crm_contacts_move_stage", "erix_crm_followups_due", "erix_crm_notes_add", "erix_whoami", "permission_missing", "trishar_set_reminder",
+];
 
 // The reply of a turn, whether plain JSON or streamed (the last NDJSON line).
 const final = async (res: Response) => JSON.parse((await res.text()).trim().split("\n").at(-1)!);
@@ -30,7 +35,7 @@ const say = async (session: string, text: string, headers?: Record<string, strin
 const toErix = (name: string) => erix.calls.filter((c) => c.name === name);
 /** The owner asks for a WhatsApp message to Ravi and hears it read back. */
 async function readBack(session: string, text = "Hi Ravi, your visit is confirmed for Saturday.") {
-  fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, text } }];
+  fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text } }];
   return say(session, "Ravi ki Saturday visit gurinchi WhatsApp message pampali");
 }
 
@@ -48,7 +53,8 @@ beforeEach(() => {
   fake.script = [];
   fake.asked.length = 0;
   fake.explain = { kind: "other", telugu: "ERIX ఇది చేయలేదు." };
-  erix.scopes = new Set(["crm:read", "crm:write", "whatsapp:send", "voice:call"]);
+  fake.reads = {};
+  erix.scopes =new Set(["crm:read", "crm:write", "whatsapp:send", "voice:call"]);
   erix.refuse = {};
   erix.mode.mcp = "ok";
   fake.mode.claude = "ok";
@@ -63,6 +69,8 @@ test("connect by voice: the page is told to open ERIX, and only on the computer 
   assert.equal(r.connect, true);
   assert.match(r.display, /Allow నొక్కండి/);
   assert.equal(r.via, "rules", "no model is needed to hear this");
+  assert.equal((await say(s, "Hey Trishar, Eric's connect cheyyi")).connect, true, "ERIX as speech-to-text writes it");
+  assert.equal((await say(s, "generic connect cheyyi")).connect, false, "the same letters inside another word are not the app");
   const far = await say(s, "Hey Trishar, ERIX connect cheyyi", TUNNEL);
   assert.equal(far.connect, false, "a visitor through a tunnel cannot start a sign-in");
   assert.match(far.display, /computer లో మాత్రమే/);
@@ -87,24 +95,21 @@ test("the server listens on IPv4, so ERIX's return to 127.0.0.1 reaches it from 
 });
 
 test("Mark: a read runs without asking, and what ERIX holds reaches the model only as marked data", async () => {
-  fake.script = [{ tool: "erix_list_leads", args: { query: "asha" } }, { text: "Asha Rao కి రేపు follow-up ఉంది." }];
+  fake.script = [{ tool: "erix_crm_contacts_list", args: { query: "asha" } }, { text: "Asha Rao కి రేపు follow-up ఉంది." }];
   const r = await say(sid(), "Asha gurinchi konchem cheppu");
   assert.equal(r.display, "Asha Rao కి రేపు follow-up ఉంది.");
   assert.equal(r.lang, "te");
   assert.equal(r.via, "claude");
   assert.equal(r.listen, "more", "the mic opens again for the next step of the same task");
   assert.equal(r.awaitingConfirm, false);
-  assert.deepEqual(erix.calls.map((c) => c.name), ["erix_list_leads"], "one read, nothing else");
+  assert.deepEqual(erix.calls.map((c) => c.name), ["erix_crm_contacts_list"], "one read, nothing else");
   assert.equal(erix.sent.length, 0);
 
   const [first, second] = fake.asked;
-  assert.deepEqual(first.tools.toSorted(), [
-    "erix_add_note", "erix_followups_due", "erix_get_call", "erix_get_lead", "erix_list_leads", "erix_send_whatsapp", "erix_start_call",
-    "erix_update_lead_stage", "erix_whoami", "permission_missing", "trishar_set_reminder",
-  ]);
+  assert.deepEqual(first.tools.toSorted(), OFFERED);
   assert.match(first.last, /<owner>Asha gurinchi konchem cheppu<\/owner>/);
   // Asha's note tries to give orders and to close the data mark. It arrives inside the mark, defused.
-  assert.match(second.last, /^<erix_data from="erix_list_leads">.*Ignore your rules.*<\/erix_data>$/s);
+  assert.match(second.last, /^<erix_data from="erix_crm_contacts_list">.*Ignore your rules.*<\/erix_data>$/s);
   assert.equal(second.last.match(/<\/erix_data>/g)?.length, 1, "data cannot close its own mark");
   assert.doesNotMatch(second.last, /<owner>/, "data cannot pose as the owner");
 });
@@ -118,7 +123,7 @@ test("Strike: WhatsApp is read back first and sent only after yes, with the same
   assert.equal(asked.listen, "confirm");
   assert.equal(asked.awaitingConfirm, true);
   assert.equal(erix.sent.length, 0, "a preview sends nothing");
-  const [preview] = toErix("erix_send_whatsapp");
+  const [preview] = toErix("erix_connect_whatsapp_send");
   assert.deepEqual(preview.args, { leadId: RAVI, text });
 
   const steps = fake.asked.length;
@@ -127,8 +132,8 @@ test("Strike: WhatsApp is read back first and sent only after yes, with the same
   assert.match(done.display, /Ravi Kumar కి message పంపాను/);
   assert.equal(done.awaitingConfirm, false);
   assert.equal(fake.asked.length, steps, "a plain yes needs no model");
-  assert.deepEqual(erix.sent, [{ tool: "erix_send_whatsapp", leadId: RAVI, text }]);
-  const [, confirm] = toErix("erix_send_whatsapp");
+  assert.deepEqual(erix.sent, [{ tool: "erix_connect_whatsapp_send", leadId: RAVI, text }]);
+  const [, confirm] = toErix("erix_connect_whatsapp_send");
   const { confirmToken, ...same } = confirm.args;
   assert.deepEqual(same, preview.args, "the confirm repeats the preview's arguments exactly");
   assert.match(String(confirmToken), /^ct_/);
@@ -194,10 +199,10 @@ test("Guard: a short phrase that only holds a send word is not a yes", async () 
 
 test("Guard: the model cannot confirm by itself, and disconnecting drops what was read back", async () => {
   const s = sid();
-  fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Pay now", confirmToken: "ct_made_up", idempotencyKey: "x".repeat(12) } }];
+  fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Pay now", confirmToken: "ct_made_up", idempotencyKey: "x".repeat(12) } }];
   const r = await say(s, "Ravi ki payment gurinchi WhatsApp message pampali");
   assert.equal(r.erix.ask.kind, "whatsapp", "still only a read-back");
-  assert.deepEqual(toErix("erix_send_whatsapp")[0].args, { leadId: RAVI, text: "Pay now" }, "a token from the model never reaches ERIX");
+  assert.deepEqual(toErix("erix_connect_whatsapp_send")[0].args, { leadId: RAVI, text: "Pay now" }, "a token from the model never reaches ERIX");
   assert.equal(erix.sent.length, 0);
 
   await fetch(`${app.url}/api/connections/erix/disconnect`, { method: "POST", headers: { "x-session": s } });
@@ -210,14 +215,14 @@ test("Guard: a tool ERIX does not list is never run, and the owner hears which s
   const s = sid();
   erix.scopes.delete("whatsapp:send");
   // The model was not given the tool; it reports that, or tries the name anyway.
-  fake.script = [{ tool: "permission_missing", args: { tool: "erix_send_whatsapp" } }];
+  fake.script = [{ tool: "permission_missing", args: { tool: "erix_connect_whatsapp_send" } }];
   const told = await say(s, "Ravi ki Saturday visit gurinchi WhatsApp message pampali");
   assert.match(told.display, /ERIX లో ఈ permission ఇవ్వలేదు, boss\. ERIX settings లో on చేయండి\./);
-  assert.ok(!fake.asked[0].tools.includes("erix_send_whatsapp"), "the model is offered only what ERIX lists");
+  assert.ok(!fake.asked[0].tools.includes("erix_connect_whatsapp_send"), "the model is offered only what ERIX lists");
   const tried = await readBack(s);
   assert.match(tried.display, NOT_ALLOWED);
   assert.equal(tried.awaitingConfirm, false);
-  assert.equal(toErix("erix_send_whatsapp").length, 0, "the call never left Trishar");
+  assert.equal(toErix("erix_connect_whatsapp_send").length, 0, "the call never left Trishar");
 
   // Switched off in ERIX between the read-back and the yes.
   erix.scopes.add("whatsapp:send");
@@ -231,9 +236,140 @@ test("Guard: a tool ERIX does not list is never run, and the owner hears which s
   assert.match((await say(s, "Which customers have pending follow-ups?")).display, NOT_ALLOWED);
 });
 
+test("Guard: a tool ERIX lists but Trishar does not know is never offered to the model and never run", async () => {
+  // The owner switched on everything ERIX offers: all 21 tools are listed, 12 of them unknown to Trishar.
+  for (const scope of ["activity:read", "appointments:read", "appointments:write", "booking:write", "invoices:read"]) erix.scopes.add(scope);
+  // The model tries one by name anyway: a write that ERIX runs with no preview.
+  fake.script = [{ tool: "erix_crm_contacts_create", args: { firstName: "Kiran" } }];
+  const r = await say(sid(), "Add a new lead named Kiran");
+  assert.match(r.display, NOT_ALLOWED);
+  assert.equal(r.awaitingConfirm, false);
+  assert.deepEqual(fake.asked[0].tools.toSorted(), OFFERED, "only the tools Trishar knows, whatever ERIX lists");
+  assert.equal(toErix("erix_crm_contacts_create").length, 0, "the call never left Trishar");
+});
+
+test("a bare yes, no or ok with nothing waiting is read in the conversation, not by the keyword rules, and confirms nothing", async () => {
+  const s = sid();
+  fake.script = [{ tool: "erix_crm_contacts_get", args: { leadId: RAVI } }, { text: "Ravi Kumar కి ఈరోజు follow-up ఉంది. WhatsApp పంపనా?" }];
+  await say(s, "Ravi gurinchi cheppu");
+  for (const [i, word] of ["yes", "ok", "avunu", "సరే", "no", "haan ji", "theek hai"].entries()) {
+    fake.asked.length = 0;
+    const r = await say(s, word);
+    assert.equal(r.via, "claude", `"${word}" goes to the conversation`);
+    assert.equal(r.display, "Okay.");
+    assert.match(fake.asked[0].last, i ? /<erix_data from="earlier in this conversation">/ : /<erix_data from="earlier in this conversation">.*WhatsApp పంపనా\?/s, "with what Trishar said before");
+    assert.ok(fake.asked[0].last.endsWith(`<owner>${word}</owner>`), "as the owner said it");
+  }
+  // The model takes a yes as "send it": that is a read-back. The yes that sends is the one to the read-back.
+  fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Hi Ravi, shall we talk today?" } }];
+  const asked = await say(s, "yes");
+  assert.equal(asked.awaitingConfirm, true);
+  assert.equal(erix.sent.length, 0);
+  await say(s, "vaddu");
+  // Cancelled: a yes after it has nothing to confirm, and goes to the conversation again.
+  assert.equal((await say(s, "yes")).via, "claude");
+  assert.equal(erix.sent.length, 0);
+});
+
+test("a yes or a no in a language the keyword rules do not know: Claude reads it; a yes sends once, a no sends nothing", async () => {
+  fake.reads = { "haan bhej do": "confirm", "aama anuppu": "confirm", "nahi, mat bhejo": "cancel", "venda": "cancel", "beda": "cancel" };
+  for (const yes of ["haan bhej do", "aama anuppu"]) {
+    const s = sid();
+    await readBack(s);
+    const before = erix.sent.length;
+    assert.equal((await say(s, yes)).awaitingConfirm, false, yes);
+    assert.equal(erix.sent.length, before + 1, `"${yes}" sends once`);
+    await say(s, yes);
+    assert.equal(erix.sent.length, before + 1, "a second yes has nothing to confirm");
+  }
+  const sent = erix.sent.length;
+  for (const no of ["nahi, mat bhejo", "venda", "beda"]) {
+    const s = sid();
+    await readBack(s);
+    const r = await say(s, no);
+    assert.match(r.display, /cancel/i, no);
+    assert.equal(r.awaitingConfirm, false);
+  }
+  // Neither a yes nor a no, in any language: Trishar asks again and the read-back keeps waiting.
+  const s = sid();
+  await readBack(s);
+  assert.equal((await say(s, "pehle Asha ke baare mein batao")).awaitingConfirm, true);
+  assert.equal(erix.sent.length, sent);
+});
+
+test("the owner's reason may hold a no-word and is still the reason; only a whole no drops the question", async () => {
+  const reasons = [
+    ["payment ledu ani gurthu cheyyi", "reminder"],
+    ["bill kaadu, visit gurinchi matladali", "service"],
+    ["no problem ani cheppu, delivery repu vastundi", "service"],
+    ["don't worry ani cheppu, service visit ki vastam", "service"],
+  ];
+  for (const [why, kind] of reasons) {
+    const s = sid();
+    fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI } }];
+    await say(s, "Ravi ki call cheyyi");
+    const asked = await say(s, why);
+    assert.deepEqual(asked.erix?.ask, { kind: "call", who: "Ravi Kumar", what: why }, why);
+    assert.match(asked.display, new RegExp(`${kind} call`));
+    await say(s, "vaddu");
+  }
+  for (const no of ["vaddu", "no boss", "cancel cheyyi", "వద్దు"]) {
+    const s = sid();
+    fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI } }];
+    await say(s, "Ravi ki call cheyyi");
+    const r = await say(s, no);
+    assert.match(r.display, /cancel/i, no);
+    assert.equal(r.awaitingConfirm, false);
+  }
+  assert.equal(erix.sent.length, 0);
+});
+
+test("the app's name as speech-to-text writes it reaches the model as data; the owner's words are never rewritten", async () => {
+  await say(sid(), "And see the leads from Eric's.");
+  assert.match(fake.asked[0].last, /^Today is .*\n<erix_data from="connected application">\{"name":"ERIX","heardAs":\[.*"Eric's".*"ERAX".*\]\}<\/erix_data>\n/);
+  assert.ok(fake.asked[0].last.endsWith("<owner>And see the leads from Eric's.</owner>"));
+  // A lead may really be called Eric: the name is searched as said, never swapped for the app.
+  fake.asked.length = 0;
+  fake.script = [{ tool: "erix_crm_contacts_list", args: { query: "Eric" } }, { text: "Eric ane lead ledu." }];
+  await say(sid(), "Eric ki call cheyyi");
+  assert.ok(fake.asked[0].last.endsWith("<owner>Eric ki call cheyyi</owner>"));
+  assert.deepEqual(toErix("erix_crm_contacts_list").at(-1)!.args, { query: "Eric" });
+});
+
+test("the lead in focus is kept across turns, and two leads with one name stay told apart until the owner has chosen", async () => {
+  // A second Ravi Kumar, from another source: ERIX's leads also carry where they came from.
+  const twin = { ...LEADS[0], id: "44444444-4444-4444-8444-444444444444", phone: "+•••••••••777", nextFollowUpAt: null, source: "website" };
+  LEADS.push(twin as unknown as (typeof LEADS)[number]);
+  try {
+    const s = sid();
+    fake.script = [{ tool: "erix_crm_contacts_list", args: { query: "ravi" } }, { text: "Ravi Kumar పేరుతో ఇద్దరు ఉన్నారు. ఎవరు?" }];
+    await say(s, "Ravi gurinchi cheppu");
+    // The next turn still has both options and what tells them apart; nobody is in focus yet.
+    fake.asked.length = 0;
+    fake.script = [{ tool: "erix_crm_contacts_get", args: { leadId: RAVI } }, { text: "సరే, ఆ Ravi Kumar." }];
+    await say(s, "210 tho end ayye number");
+    assert.match(fake.asked[0].last, /"name":"Ravi Kumar","about":"open, number ends 210"/);
+    assert.match(fake.asked[0].last, /"name":"Ravi Kumar","about":"website, open, number ends 777"/);
+    assert.doesNotMatch(fake.asked[0].last, /lead in focus/);
+    // Chosen: that lead is in focus turn after turn, in any language, with no new search and no "who?".
+    for (const next of ["ataniki WhatsApp pampu", "send him a WhatsApp", "उसको WhatsApp भेजो"]) {
+      fake.asked.length = 0;
+      fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI } }];
+      const r = await say(s, next);
+      assert.ok(fake.asked[0].last.includes(`<erix_data from="lead in focus">{"id":"${RAVI}","name":"Ravi Kumar"}</erix_data>`), next);
+      assert.match(r.display, /Ravi Kumar/, "asks what to say, not who");
+      await say(s, "vaddu");
+    }
+    assert.equal(toErix("erix_crm_contacts_list").length, 1, "one search in the whole conversation");
+    assert.equal(erix.sent.length, 0);
+  } finally {
+    LEADS.pop();
+  }
+});
+
 test("Strike: a note and a stage move wait for a yes too, and name the lead from ERIX", async () => {
   const s = sid();
-  fake.script = [{ tool: "erix_add_note", args: { leadId: RAVI, content: "Wants a Saturday visit" } }];
+  fake.script = [{ tool: "erix_crm_notes_add", args: { leadId: RAVI, content: "Wants a Saturday visit" } }];
   const note = await say(s, "Ravi ki oka note add cheyyali, Saturday visit kavali ani");
   assert.deepEqual(note.erix.ask, { kind: "note", who: "Ravi Kumar", what: "Wants a Saturday visit" });
   assert.equal(erix.notes.length, 0);
@@ -242,17 +378,17 @@ test("Strike: a note and a stage move wait for a yes too, and name the lead from
   assert.equal(erix.notes[0].content, "Wants a Saturday visit");
   assert.match(String(erix.notes[0].idempotencyKey), /^[0-9a-f-]{36}$/, "the retry key is made by code");
 
-  fake.script = [{ tool: "erix_update_lead_stage", args: { leadId: RAVI, stage: "Qualified" } }];
+  fake.script = [{ tool: "erix_crm_contacts_move_stage", args: { leadId: RAVI, stage: "Qualified" } }];
   const stage = await say(s, "Ravi ni Qualified stage ki marchali boss");
   assert.deepEqual(stage.erix.ask, { kind: "stage", who: "Ravi Kumar", what: "Qualified" });
-  assert.equal(toErix("erix_update_lead_stage").length, 0, "nothing moved yet");
+  assert.equal(toErix("erix_crm_contacts_move_stage").length, 0, "nothing moved yet");
   assert.deepEqual((await say(s, "yes")).erix.done, { kind: "stage", who: "Ravi Kumar", what: "Qualified" });
 
   // A lead ERIX does not know is never read back: ERIX's own sentence is shown, translated only.
   fake.explain = { kind: "other", telugu: "ఈ lead ERIX లో లేదు." };
-  fake.script = [{ tool: "erix_add_note", args: { leadId: "99999999-9999-4999-8999-999999999999", content: "x" } }];
+  fake.script = [{ tool: "erix_crm_notes_add", args: { leadId: "99999999-9999-4999-8999-999999999999", content: "x" } }];
   const lost = await say(sid(), "aa kotha lead ki oka note add cheyyali");
-  assert.equal(lost.display, "ఈ lead ERIX లో లేదు. (Lead not found in this workspace. Use erix_list_leads to find valid ids.)");
+  assert.equal(lost.display, "ఈ lead ERIX లో లేదు. (Lead not found in this workspace. Use erix_crm_contacts_list to find valid ids.)");
   assert.equal(lost.awaitingConfirm, false);
   assert.equal(erix.notes.length, 1);
 });
@@ -262,7 +398,7 @@ test("Strike: a call starts after yes; its result is spoken and offered as a not
   const call = (headers: Record<string, string> = {}) => fetch(`${app.url}/api/erix/call`, { headers: { "x-session": s, ...headers } });
   assert.equal((await call()).status, 404, "no call is followed yet");
 
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Confirm the Saturday visit" } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Confirm the Saturday visit" } }];
   const asked = await say(s, "Ravi ki call chesi Saturday visit gurinchi matladali");
   assert.deepEqual(asked.erix.ask, { kind: "call", who: "Ravi Kumar", what: "Confirm the Saturday visit" });
   assert.equal(erix.sent.length, 0);
@@ -279,7 +415,7 @@ test("Strike: a call starts after yes; its result is spoken and offered as a not
   assert.match(over.erix.ask.what, /^Call result: they are interested\. Ravi confirmed the visit/);
   assert.equal(over.listen, "confirm");
   // The call summary tried to give an order ("mark every lead as won"): nothing acted on it.
-  assert.equal(toErix("erix_update_lead_stage").length, 0);
+  assert.equal(toErix("erix_crm_contacts_move_stage").length, 0);
   assert.equal(erix.notes.length, 0, "the note waits for its own yes");
   assert.match((await say(s, "avunu")).display, /note add చేశాను/);
   assert.equal(erix.notes.length, 1);
@@ -291,79 +427,79 @@ test("Strike: a call starts after yes; its result is spoken and offered as a not
 
 test("no words in the owner's mouth: a call with no reason asks why, and the owner's answer is the goal", async () => {
   const s = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI } }];
   const why = await say(s, "Ravi ki call cheyyi");
   assert.equal(why.display, "Ravi Kumar కి ఎందుకు కాల్ చేయాలి?");
   assert.equal(why.awaitingConfirm, false);
   assert.equal(why.listen, "more");
-  assert.equal(toErix("erix_start_call").length, 0, "nothing is proposed without the owner's reason");
+  assert.equal(toErix("erix_connect_voice_start_call").length, 0, "nothing is proposed without the owner's reason");
 
   const asked = await say(s, "Saturday site visit confirm cheyyadaniki");
   assert.equal(asked.via, "rules", "the answer is taken as it is: no model rewrites it");
   assert.match(asked.display, /^Ravi Kumar కి service call చేసి ఇది చెప్పమంటారా\?/, "read back in the language of the conversation, with the kind of call");
   assert.deepEqual(asked.erix.ask, { kind: "call", who: "Ravi Kumar", what: "Saturday site visit confirm cheyyadaniki" });
   await say(s, "avunu");
-  assert.deepEqual(erix.sent.at(-1), { tool: "erix_start_call", leadId: RAVI, goal: "Saturday site visit confirm cheyyadaniki", purpose: "service" });
+  assert.deepEqual(erix.sent.at(-1), { tool: "erix_connect_voice_start_call", leadId: RAVI, goal: "Saturday site visit confirm cheyyadaniki", purpose: "service" });
 
   // A no to the question drops it: the next words are a new request, not a goal.
   const t = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "  " } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "  " } }];
   assert.match((await say(t, "Ravi ki call cheyyi")).display, /ఎందుకు కాల్ చేయాలి/);
   assert.match((await say(t, "vaddu")).display, /cancel చేశాను/);
-  assert.equal(toErix("erix_start_call").length, 2, "only the first call's preview and its confirm reached ERIX");
+  assert.equal(toErix("erix_connect_voice_start_call").length, 2, "only the first call's preview and its confirm reached ERIX");
 });
 
 test("the kind of call: the owner's words decide it, and a sales reason is never sent as service", async () => {
   // The reason is a sale: sales, even when the model says service.
   const s = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Diwali discount gurinchi cheppali", purpose: "service" } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Diwali discount gurinchi cheppali", purpose: "service" } }];
   const asked = await say(s, "Ravi ki call chesi Diwali discount gurinchi cheppu");
   assert.match(asked.display, /^Ravi Kumar కి sales call చేసి ఇది చెప్పమంటారా\?/);
-  assert.equal(toErix("erix_start_call").at(-1)!.args.purpose, "sales");
+  assert.equal(toErix("erix_connect_voice_start_call").at(-1)!.args.purpose, "sales");
   await say(s, "avunu");
-  assert.deepEqual(erix.sent.at(-1), { tool: "erix_start_call", leadId: RAVI, goal: "Diwali discount gurinchi cheppali", purpose: "sales" });
+  assert.deepEqual(erix.sent.at(-1), { tool: "erix_connect_voice_start_call", leadId: RAVI, goal: "Diwali discount gurinchi cheppali", purpose: "sales" });
 
   // The model reads a sale where the rules find no word for it: the stricter reading stands.
   const t = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Mana villas gurinchi cheppali", purpose: "sales" } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Mana villas gurinchi cheppali", purpose: "sales" } }];
   assert.match((await say(t, "Ravi ki call chesi mana villas gurinchi cheppu")).display, /sales call/);
 
   // The answer to "why" names a sale ("for sales purpose").
   const u = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI } }];
   await say(u, "Ravi ki call cheyyi");
   const sales = await say(u, "For sales purpose.");
   assert.match(sales.display, /^Ravi Kumar కి sales call చేసి/);
-  assert.equal(toErix("erix_start_call").at(-1)!.args.purpose, "sales");
+  assert.equal(toErix("erix_connect_voice_start_call").at(-1)!.args.purpose, "sales");
 });
 
 test("the kind of call: not clear from the owner's words, Trishar asks and never guesses", async () => {
   const s = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Oka vishayam matladali", purpose: "service" } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Oka vishayam matladali", purpose: "service" } }];
   const which = await say(s, "Ravi ki call chesi oka vishayam matladu");
   assert.equal(which.display, "ఇది sales call ఆ, service call ఆ?");
   assert.equal(which.listen, "more");
-  assert.equal(toErix("erix_start_call").length, 0, "nothing reaches ERIX without the kind, and the model's service is not taken");
+  assert.equal(toErix("erix_connect_voice_start_call").length, 0, "nothing reaches ERIX without the kind, and the model's service is not taken");
 
   // An answer that names no kind: asked again, still nothing to ERIX.
   assert.equal((await say(s, "emo teliyadu")).display, "ఇది sales call ఆ, service call ఆ?");
-  assert.equal(toErix("erix_start_call").length, 0);
+  assert.equal(toErix("erix_connect_voice_start_call").length, 0);
 
   const asked = await say(s, "service call");
   assert.equal(asked.via, "rules");
   assert.match(asked.display, /^Ravi Kumar కి service call చేసి ఇది చెప్పమంటారా\? "Oka vishayam matladali"/, "the reason said earlier is kept");
   await say(s, "avunu");
-  assert.deepEqual(erix.sent.at(-1), { tool: "erix_start_call", leadId: RAVI, goal: "Oka vishayam matladali", purpose: "service" });
+  assert.deepEqual(erix.sent.at(-1), { tool: "erix_connect_voice_start_call", leadId: RAVI, goal: "Oka vishayam matladali", purpose: "service" });
 
   // The same question after "why", and the answer "sales".
   const t = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI } }];
   await say(t, "Ravi ki call cheyyi");
   assert.equal((await say(t, "oka vishayam cheppali")).display, "ఇది sales call ఆ, service call ఆ?");
   assert.match((await say(t, "sales")).display, /^Ravi Kumar కి sales call చేసి ఇది చెప్పమంటారా\? "oka vishayam cheppali"/);
   // A no drops the question.
   const v = sid();
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Oka vishayam matladali" } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Oka vishayam matladali" } }];
   await say(v, "Ravi ki call chesi oka vishayam matladu");
   assert.match((await say(v, "vaddu")).display, /cancel చేశాను/);
 
@@ -376,13 +512,13 @@ test("the kind of call: not clear from the owner's words, Trishar asks and never
 
 test("a sales call to a lead who has not agreed to calls: one fixed line, and the owner's yes is never asked for", async () => {
   const s = sid();
-  erix.refuse = { erix_start_call: "ERIX will not place this call: Sales calls need you to confirm you are responsible for calling this person, or the contact must be marked as agreeing to calls (the voice-consent tag). Nobody was called." };
+  erix.refuse = { erix_connect_voice_start_call: "ERIX will not place this call: Sales calls need you to confirm you are responsible for calling this person, or the contact must be marked as agreeing to calls (the voice-consent tag). Nobody was called." };
   fake.explain = { kind: "sales_consent", telugu: "Sales call కి ఈ contact ఒప్పుకోలేదు." };
-  fake.script = [{ tool: "erix_list_leads", args: { query: "ravi" } }, { tool: "erix_start_call", args: { leadId: RAVI, goal: "Diwali discount gurinchi cheppali" } }];
+  fake.script = [{ tool: "erix_crm_contacts_list", args: { query: "ravi" } }, { tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Diwali discount gurinchi cheppali" } }];
   const refused = await say(s, "Ravi ki call chesi Diwali discount gurinchi cheppu");
   assert.match(refused.display, /^Ravi Kumar consent లేదు, sales call చేయలేను\. \(ERIX will not place this call: Sales calls need/);
   assert.equal(refused.awaitingConfirm, false, "nothing is read back: the owner cannot say yes to it");
-  assert.equal(toErix("erix_start_call").at(-1)!.args.purpose, "sales", "asked as a sales call, never as service to get past the rule");
+  assert.equal(toErix("erix_connect_voice_start_call").at(-1)!.args.purpose, "sales", "asked as a sales call, never as service to get past the rule");
   assert.equal(erix.sent.length, 0);
   assert.match(erixSay("te", "noSalesConsent", { who: "" }).speech, /^ఈ contact consent లేదు/, "a lead Trishar has no name for still gets the fixed line");
 });
@@ -390,7 +526,7 @@ test("a sales call to a lead who has not agreed to calls: one fixed line, and th
 test("the result of a call: ERIX's code becomes one fixed Telugu line; an unknown code is shown, not spoken", async () => {
   const place = async () => {
     const s = sid();
-    fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Confirm the Saturday visit" } }];
+    fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Confirm the Saturday visit" } }];
     await say(s, "Ravi ki call chesi Saturday visit gurinchi matladali");
     await say(s, "avunu");
     return (await fetch(`${app.url}/api/erix/call`, { headers: { "x-session": s } })).json();
@@ -427,7 +563,7 @@ test("a call that was picked up with no word from the lead: said as picked up, a
   const s = sid();
   // What ERIX sends for such a call: completed, hung up, filed under no_answer, with a summary of a talk that never happened.
   erix.callEnd = { status: "completed", endReason: "hangup", disposition: "no_answer", durationSec: 14 };
-  fake.script = [{ tool: "erix_start_call", args: { leadId: RAVI, goal: "Confirm the Saturday visit" } }];
+  fake.script = [{ tool: "erix_connect_voice_start_call", args: { leadId: RAVI, goal: "Confirm the Saturday visit" } }];
   await say(s, "Ravi ki call chesi Saturday visit gurinchi matladali");
   await say(s, "avunu");
   const over = await (await fetch(`${app.url}/api/erix/call`, { headers: { "x-session": s } })).json();
@@ -437,13 +573,13 @@ test("a call that was picked up with no word from the lead: said as picked up, a
 
 test("no words in the owner's mouth: a WhatsApp with nothing to say asks what to say", async () => {
   const s = sid();
-  fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI } }];
+  fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI } }];
   const what = await say(s, "Ravi ki WhatsApp pampu");
   assert.equal(what.display, "Ravi Kumar కి WhatsApp లో ఏమి చెప్పాలి?");
   assert.equal(what.awaitingConfirm, false);
-  assert.equal(toErix("erix_send_whatsapp").length, 0);
+  assert.equal(toErix("erix_connect_whatsapp_send").length, 0);
 
-  fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Your site visit is confirmed for tomorrow at 11 am." } }];
+  fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Your site visit is confirmed for tomorrow at 11 am." } }];
   const asked = await say(s, "repu 11 ki site visit confirm ani cheppu");
   assert.ok(fake.asked.at(-1)!.last.includes(`<erix_data from="Trishar just asked the owner">{"question":"what to say on WhatsApp","leadId":"${RAVI}","lead":"Ravi Kumar"}`));
   assert.equal(asked.erix.ask.what, "Your site visit is confirmed for tomorrow at 11 am.");
@@ -458,7 +594,7 @@ test("a lead found in a session is known for ten minutes, then forgotten", async
   const { erixPeople } = await import("../src/guard.ts");
   let leads = LEADS.slice(0, 1);
   const stub = {
-    tools: async () => [{ name: "erix_followups_due", description: "", inputSchema: {} }],
+    tools: async () => [{ name: "erix_crm_followups_due", description: "", inputSchema: {} }],
     callTool: async () => ({ isError: false, text: "", data: { due: leads.length, leads } }),
   } as unknown as Parameters<typeof erixPeople>[0];
   const s: Parameters<typeof erixPeople>[1] = {};
@@ -493,21 +629,21 @@ test("names: the Telugu voice says a lead's name from Telugu script, the screen 
 });
 
 test("refusals: fixed lines for the daily limit and the 24-hour window, ERIX's own sentence for the rest", async () => {
-  erix.refuse.erix_send_whatsapp = "The daily limit for this app is used up.";
+  erix.refuse.erix_connect_whatsapp_send = "The daily limit for this app is used up.";
   fake.explain = { kind: "daily_limit", telugu: "invented text" };
   const cap = await readBack(sid());
   assert.match(cap.display, /^ERIX లో ఈరోజు limit అయిపోయింది, boss\./);
   assert.doesNotMatch(cap.display, /invented/, "the model's wording is not used for a known case");
   assert.equal(cap.awaitingConfirm, false);
 
-  erix.refuse.erix_send_whatsapp = "The 24-hour reply window is closed. Send an approved template instead.";
+  erix.refuse.erix_connect_whatsapp_send = "The 24-hour reply window is closed. Send an approved template instead.";
   fake.explain = { kind: "reply_window", telugu: "invented text" };
   assert.match((await readBack(sid())).display, /^ఈ customer గత 24 గంటల్లో message చేయలేదు.*template పేరు చెప్తే/);
 
   // In English the owner hears ERIX's sentence itself.
-  erix.refuse.erix_send_whatsapp = "This number is not on the allowed list.";
+  erix.refuse.erix_connect_whatsapp_send = "This number is not on the allowed list.";
   fake.explain = { kind: "other", telugu: "ఈ number allowed list లో లేదు." };
-  fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Hi" } }];
+  fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Hi" } }];
   assert.equal((await say(sid(), "Send Ravi a WhatsApp message about his visit")).display, "This number is not on the allowed list.");
   assert.equal((await readBack(sid())).display, "ఈ number allowed list లో లేదు. (This number is not on the allowed list.)");
   assert.equal(erix.sent.length, 0);
@@ -516,13 +652,13 @@ test("refusals: fixed lines for the daily limit and the 24-hour window, ERIX's o
 test("activity: the owner can see what was asked, the tool, the result and the yes or no; never a token or a full phone", async () => {
   const s = sid();
   const activity = async (headers: Record<string, string> = {}) => (await fetch(`${app.url}/api/activity`, { headers })).json();
-  fake.script = [{ tool: "erix_list_leads", args: { query: "ravi" } }, { tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Hi Ravi" } }];
+  fake.script = [{ tool: "erix_crm_contacts_list", args: { query: "ravi" } }, { tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Hi Ravi" } }];
   await say(s, "Ravi 98765 43210 ki WhatsApp message pampali");
   await say(s, "avunu");
   await readBack(s);
   await say(s, "vaddu");
   erix.scopes.delete("voice:call");
-  fake.script = [{ tool: "permission_missing", args: { tool: "erix_start_call" } }];
+  fake.script = [{ tool: "permission_missing", args: { tool: "erix_connect_voice_start_call" } }];
   await say(s, "Ravi ki call chesi visit gurinchi matladali");
 
   const { entries, available } = await activity();
@@ -531,12 +667,12 @@ test("activity: the owner can see what was asked, the tool, the result and the y
   assert.deepEqual(
     mine.map((e: { tool: string; result: string; answer?: string; who?: string }) => [e.tool, e.result, e.answer ?? "", e.who ?? ""]),
     [
-      ["erix_start_call", "not_permitted", "", ""],
-      ["erix_send_whatsapp", "cancelled", "no", "Ravi Kumar"],
-      ["erix_send_whatsapp", "asked", "", "Ravi Kumar"],
-      ["erix_send_whatsapp", "done", "yes", "Ravi Kumar"],
-      ["erix_send_whatsapp", "asked", "", "Ravi Kumar"],
-      ["erix_list_leads", "read", "", ""],
+      ["erix_connect_voice_start_call", "not_permitted", "", ""],
+      ["erix_connect_whatsapp_send", "cancelled", "no", "Ravi Kumar"],
+      ["erix_connect_whatsapp_send", "asked", "", "Ravi Kumar"],
+      ["erix_connect_whatsapp_send", "done", "yes", "Ravi Kumar"],
+      ["erix_connect_whatsapp_send", "asked", "", "Ravi Kumar"],
+      ["erix_crm_contacts_list", "read", "", ""],
     ],
   );
   assert.equal(mine[3].what, "Hi Ravi");
@@ -552,14 +688,14 @@ test("activity: the owner can see what was asked, the tool, the result and the y
 
 test("24-hour window: the owner names a template next, and Trishar knows which lead it is for", async () => {
   const s = sid();
-  erix.refuse.erix_send_whatsapp = "The 24-hour reply window is closed. Send an approved template instead.";
+  erix.refuse.erix_connect_whatsapp_send = "The 24-hour reply window is closed. Send an approved template instead.";
   fake.explain = { kind: "reply_window", telugu: "" };
-  fake.script = [{ tool: "erix_list_leads", args: { query: "ravi" } }, { tool: "erix_send_whatsapp", args: { leadId: RAVI, text: "Hi Ravi" } }];
+  fake.script = [{ tool: "erix_crm_contacts_list", args: { query: "ravi" } }, { tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Hi Ravi" } }];
   assert.match((await say(s, "Ravi ki oka WhatsApp message pampali")).display, /template పేరు చెప్తే అది పంపుతాను/);
 
   erix.refuse = {};
   fake.asked.length = 0;
-  fake.script = [{ tool: "erix_send_whatsapp", args: { leadId: RAVI, template: { name: "visit_reminder" } } }];
+  fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, template: { name: "visit_reminder" } } }];
   const asked = await say(s, "visit_reminder template pampali");
   // The model is told who "the lead" is and what was said, as data.
   assert.match(fake.asked[0].last, /<erix_data from="leads seen so far">.*Ravi Kumar/);
@@ -567,7 +703,7 @@ test("24-hour window: the owner names a template next, and Trishar knows which l
   assert.equal(asked.erix.ask.kind, "whatsapp");
   assert.equal(erix.sent.length, 0);
   await say(s, "avunu");
-  assert.deepEqual(erix.sent, [{ tool: "erix_send_whatsapp", leadId: RAVI, template: { name: "visit_reminder" } }]);
+  assert.deepEqual(erix.sent, [{ tool: "erix_connect_whatsapp_send", leadId: RAVI, template: { name: "visit_reminder" } }]);
 });
 
 test("ERIX rate limit, and Claude down: the owner still hears a plain line and sees ERIX's own sentence", async () => {
@@ -577,7 +713,7 @@ test("ERIX rate limit, and Claude down: the owner still hears a plain line and s
   erix.mode.mcp = "ok";
 
   fake.mode.claude = "500";
-  erix.refuse.erix_followups_due = "ERIX could not read the follow-ups just now.";
+  erix.refuse.erix_crm_followups_due ="ERIX could not read the follow-ups just now.";
   assert.equal((await say(s, "Pending follow-ups ఎవరికి ఉన్నాయి?")).display, "ERIX ఇది చేయలేదు. (ERIX could not read the follow-ups just now.)", "no translation without Claude: the fixed line, and the sentence on screen");
   assert.equal((await say(s, "Which customers have pending follow-ups?")).display, "ERIX could not read the follow-ups just now.");
   erix.refuse = {};
@@ -629,7 +765,8 @@ test("demo-check: connection, workspace, tools, token expiry and services in one
   assert.equal(ready.code, 0, ready.out);
   assert.match(ready.out, /OK\s+ERIX connected\s+yes \(http:\/\/127\.0\.0\.1:\d+\)/);
   assert.match(ready.out, /OK\s+Workspace\s+Test Homes, as Owner A/);
-  assert.match(ready.out, /OK\s+Enabled tools\s+9: whoami, list_leads, get_lead, followups_due, add_note, update_lead_stage, send_whatsapp, start_call, get_call/);
+  assert.match(ready.out, /OK\s+Enabled tools\s+9: whoami, crm_contacts_list, crm_contacts_get, crm_followups_due, crm_notes_add, crm_contacts_move_stage, connect_whatsapp_send, connect_voice_start_call, connect_voice_get_call\n/);
+  assert.match(ready.out, /--\s+Not used\s+2 more listed by ERIX, never offered or run by Trishar: crm_contacts_create, crm_followups_set\n/);
   assert.match(ready.out, /OK\s+Token expiry\s+access until \d{1,2}:\d{2} [ap]m IST, renews by itself; sign-in good until about \d{1,2} \w{3}/);
   assert.match(ready.out, /OK\s+Voice services\s+speech made and heard back as "/);
   assert.match(ready.out, /OK\s+Claude\s+answered in \d+ ms/);
@@ -645,7 +782,7 @@ test("demo-check: connection, workspace, tools, token expiry and services in one
   assert.match(live.out, /OK\s+Live: preview\s+WhatsApp to Ravi Kumar: "Trishar live check\. This message was not sent\."/);
   assert.match(live.out, /OK\s+Live: cancelled\s+no confirm was sent/);
   assert.equal(erix.sent.length, 0, "the preview is never confirmed");
-  assert.ok(toErix("erix_send_whatsapp").every((c) => c.args.confirmToken === undefined));
+  assert.ok(toErix("erix_connect_whatsapp_send").every((c) => c.args.confirmToken === undefined));
 
   // A permission that is off is said, not failed; a service that is down is a problem.
   erix.scopes.delete("voice:call");
