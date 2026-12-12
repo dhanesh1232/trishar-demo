@@ -22,3 +22,9 @@ Simulated actions are labelled "simulated", never "sent".
 Before: WHAT (1 line) / WHY (which bug or judging points) / WHERE (file:function) / RISK. Wait for my OK.
 After: CHANGED (files) / LINKED (who uses them) / TESTED (changed + linked tests, then full npm test) / VOICE TEST (1 sentence I should say) / RESULT (pass or fail).
 Max 8 lines. Show code only if I ask.
+
+## How to reply to me
+- Explain in simple Tenglish (Telugu in English letters) with one real example from a kirana shop owner.
+- No file names or code words unless I ask.
+- End every reply with: MY DECISION: one question, options A and B, and which one you recommend and why in one line.
+- If nothing needs my decision, end with: NEXT: what you will do. Say OK to go.
