@@ -85,6 +85,7 @@
     .brand i { width: 24px; height: 24px; border-radius: 8px; background: var(--text); display: grid; place-items: center; }
     .brand i::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--bg); }
     .top small { color: var(--muted); font-size: .875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @media (max-width: 479px) { .top small { display: none; } } /* phones: a cut-off "your shop ass…" reads as broken */
     /* Hands-free switch: on, Trishar listens all the time and acts only after its name. */
     #handsfree {
       margin-left: auto; flex: none; white-space: nowrap; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 20px;
