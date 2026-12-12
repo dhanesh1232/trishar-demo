@@ -63,11 +63,14 @@ function saveReminders(add: Reminder[]): void {
 }
 
 // Undo: the same safe write, then a fresh read, so "taken back" is said only once they are gone.
-function removeReminders(ids: string[]): void {
+// Returns what was removed, for the owner's record.
+function removeReminders(ids: string[]): Reminder[] {
   mkdirSync(STORE_DIR, { recursive: true });
-  writeFileSync(`${STORE}.tmp`, JSON.stringify(loadReminders().filter((r) => !ids.includes(r.id)), null, 2));
+  const all = loadReminders();
+  writeFileSync(`${STORE}.tmp`, JSON.stringify(all.filter((r) => !ids.includes(r.id)), null, 2));
   renameSync(`${STORE}.tmp`, STORE);
   if (loadReminders().some((r) => ids.includes(r.id))) throw new Error("undo: reminders still saved");
+  return all.filter((r) => ids.includes(r.id));
 }
 
 // shortcut: sessions live in memory (lost on restart, one process only), fine for a demo; move to Postgres for real use.
@@ -325,13 +328,17 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       if (s.lang && neutral(text)) u!.intent.lang = s.lang;
       said = u!.intent.lang;
       try {
+        const names = (r: Reminder[]) => r.map((x) => x.customerName).join(", ");
         const remove = (ids: string[]) => {
-          removeReminders(ids);
+          const gone = removeReminders(ids);
           undone = ids.length;
+          note({ tool: "reminder", result: "undone", who: names(gone) });
         };
         reply = respond(u!.intent, s, now, people, (r) => {
           saveReminders(r);
           saved = r.length;
+          // After a read-back the owner's yes saved it; otherwise Guard's table let it run at once.
+          note({ tool: "reminder", result: "done", who: names(r), ...(u!.intent.intent === "confirm" ? { answer: "yes" as const } : { auto: true as const }) });
         }, { remove, atOnce: level("reminder") === "ALLOW" });
       } catch {
         if (u!.intent.intent === "undo") {

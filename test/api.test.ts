@@ -170,7 +170,7 @@ test("Guard's table: a reminder is saved at once, checked, exactly once; a yes o
   const done = await turn("Set reminder for them tomorrow at 10 am");
   assert.equal(done.saved, true);
   assert.equal(done.awaitingConfirm, false, "nothing waits for a yes");
-  assert.match(done.display, /^Done\. A reminder for .+, tomorrow .+ Say undo/, "the reply names who and when, then how to undo");
+  assert.match(done.display, /Ramesh.+tomorrow.+10:00 am.+Say undo/, "the reply names who and when, then how to undo (either wording)");
   for (const after of ["yes", "no"]) assert.equal((await turn(after)).saved, false, after);
   const { reminders } = await (await fetch(`${app.url}/api/reminders`)).json();
   assert.equal(reminders.length, 5);
@@ -330,6 +330,13 @@ test("undo by voice: the last save is taken off the disk, the page is told, and 
   const again = await final(await say(app.url, s, "undo"));
   assert.equal(again.undone, false);
   assert.equal(await count(), before);
+
+  // The owner's record shows both: done at once (no yes asked), then undone.
+  const { entries } = await (await fetch(`${app.url}/api/activity`)).json();
+  const [last, saved] = entries.filter((e: { tool: string }) => e.tool === "reminder");
+  assert.deepEqual([last.result, last.auto], ["undone", undefined]);
+  assert.deepEqual([saved.result, saved.auto, saved.answer], ["done", true, undefined]);
+  assert.match(last.who, /Ramesh/);
 });
 
 test("a turn still running during a reset does not bring back its old undo", async () => {

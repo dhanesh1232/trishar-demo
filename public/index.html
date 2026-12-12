@@ -853,8 +853,9 @@
       erix_connect_whatsapp_send: "WhatsApp", erix_connect_voice_start_call: "Call", erix_crm_notes_add: "Note", erix_crm_contacts_move_stage: "Stage move",
       erix_crm_contacts_list: "Read leads", erix_crm_contacts_get: "Read a lead", erix_crm_followups_due: "Read follow-ups", erix_whoami: "Read workspace",
       erix_connect_voice_get_call: "Call result", connect: "ERIX connected", disconnect: "ERIX disconnected", erix: "ERIX",
+      reminder: "Reminder",
     };
-    const RESULTS = { read: "Read", question: "Asked you for the words", asked: "Asked you", done: "Done", cancelled: "Cancelled", not_permitted: "Not permitted", refused: "ERIX said no", failed: "Failed" };
+    const RESULTS = { read: "Read", question: "Asked you for the words", asked: "Asked you", done: "Done", cancelled: "Cancelled", undone: "Undone", not_permitted: "Not permitted", refused: "ERIX said no", failed: "Failed" };
     async function loadActivity() {
       let a;
       try {
@@ -871,7 +872,7 @@
         const said = e.answer ? `you said ${e.answer === "timeout" ? "nothing" : e.answer}` : `“${e.asked}”`;
         const about = el("div", "person", el("b", "", `${TOOLS[e.tool] ?? e.tool}${e.who ? ` · ${e.who}` : ""}`), el("small", "", `${time.format(new Date(e.at))} · ${said}`));
         if (e.what) about.append(el("small", "what", e.what));
-        return el("li", e.result, about, el("span", "is", RESULTS[e.result] ?? e.result));
+        return el("li", e.result, about, el("span", "is", e.auto ? "Done at once" : (RESULTS[e.result] ?? e.result)));
       }));
     }
 

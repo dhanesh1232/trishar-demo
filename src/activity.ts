@@ -1,14 +1,16 @@
-// The owner's own record of what Trishar did with ERIX: what was asked, which tool, the
-// result, and the yes or no. One JSON line per entry, in a file on this computer that only
-// this user can read. It holds lead names and message text, so it is never logged or sent on.
+// The owner's own record of what Trishar did, in ERIX and with its own reminders: what was
+// asked, which tool, the result, and the yes or no (or that Guard's table let it run at once).
+// One JSON line per entry, in a file on this computer that only this user can read. It holds
+// lead names and message text, so it is never logged or sent on.
 import { appendFileSync, chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export type Did = {
-  tool: string; // an ERIX tool, or "connect" / "disconnect"
+  tool: string; // an ERIX tool, "connect" / "disconnect", or "reminder" (Trishar's own)
   // "question": Trishar asked the owner why to call or what to say, and proposed nothing yet.
-  result: "read" | "question" | "asked" | "done" | "cancelled" | "not_permitted" | "refused" | "failed";
+  result: "read" | "question" | "asked" | "done" | "cancelled" | "undone" | "not_permitted" | "refused" | "failed";
   answer?: "yes" | "no" | "timeout"; // what the owner said to a read-back
+  auto?: true; // done at once, as Guard's table allows, with no yes asked
   who?: string; // the lead
   what?: string; // the message, goal, note or stage; for a refusal, ERIX's sentence
 };
