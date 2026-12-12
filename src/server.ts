@@ -156,8 +156,9 @@ app.get("/api/pending", async (c) => {
 
 // Starts the demo again: saved reminders cleared, conversations forgotten, customers re-read
 // from the seed. The spend total stays, so a reset never lifts the daily cap. The session
-// header keeps other sites' forms from triggering it.
+// header keeps other sites' forms from triggering it. Laptop only: another device on the Wi-Fi never deletes.
 app.post("/api/reset", (c) => {
+  if (!local(c)) return fail(c, 403, "Reset works only on the laptop that runs Trishar.", "LOCAL_ONLY");
   if (!/^[0-9a-f]{32}$/.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
   if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
   try {
@@ -174,8 +175,9 @@ app.post("/api/reset", (c) => {
   return c.json({ success: true });
 });
 
-// Saved reminders, oldest first.
+// Saved reminders, oldest first. Laptop only: they hold customer names, and the phone on the Wi-Fi is another device.
 app.get("/api/reminders", (c) => {
+  if (!local(c)) return fail(c, 403, "Saved reminders show only on the laptop that runs Trishar.", "LOCAL_ONLY");
   try {
     return c.json({ success: true, reminders: loadReminders() });
   } catch {

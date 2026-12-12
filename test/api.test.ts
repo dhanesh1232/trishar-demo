@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { request } from "node:http";
 import { after, before, test } from "node:test";
 import { KEYS, startApp } from "./app.ts";
 import { startFake, type Fake } from "./fake-upstream.ts";
@@ -284,6 +285,41 @@ test("reset demo: reminders cleared, a waiting yes forgotten, session header nee
   await say(app.url, s, "yes");
   assert.match(execFileSync(process.execPath, ["scripts/reset.ts", app.url]).toString(), /Demo reset/);
   assert.equal(await reminders(), 0);
+});
+
+// A phone on the same Wi-Fi opens the laptop's Wi-Fi address. fetch always sends the URL's own
+// Host, so node:http stands in for the phone.
+const fromPhone = (url: string, session: string, method: string, path: string, body?: string) =>
+  new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const port = new URL(url).port;
+    const headers = { host: `192.168.1.20:${port}`, "x-session": session, ...(body ? { "content-type": "application/json" } : {}) };
+    const req = request({ host: "127.0.0.1", port, method, path, headers }, (res) => {
+      let text = "";
+      res.on("data", (d) => (text += d)).on("end", () => resolve({ status: res.statusCode ?? 0, text }));
+    });
+    req.on("error", reject).end(body);
+  });
+
+test("saved reminders and reset are laptop only: a phone on the same Wi-Fi talks and saves, never reads or deletes", async () => {
+  reset();
+  const phone = sid();
+  const count = async () => (await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length;
+  const before = await count();
+  assert.equal((await fromPhone(app.url, phone, "GET", "/")).status, 200, "the main page opens on the phone");
+  assert.equal((await fromPhone(app.url, phone, "GET", "/api/pending")).status, 200, "pending follow-ups show on the phone");
+  const turn = (text: string) => fromPhone(app.url, phone, "POST", "/api/turn", JSON.stringify({ text }));
+  assert.equal((await turn("Set reminder for them tomorrow at 10 am")).status, 200);
+  assert.equal((await turn("yes")).status, 200);
+  const saved = await count();
+  assert.ok(saved > before, "the phone still saves reminders by voice");
+  for (const [method, path] of [["GET", "/api/reminders"], ["POST", "/api/reset"]]) {
+    const r = await fromPhone(app.url, phone, method, path);
+    assert.equal(r.status, 403, path);
+    assert.equal(JSON.parse(r.text).code, "LOCAL_ONLY", path);
+  }
+  const tunnel = await fetch(`${app.url}/api/reset`, { method: "POST", headers: { "x-session": sid(), "cf-connecting-ip": "203.0.113.9" } });
+  assert.equal(tunnel.status, 403, "a visitor through a tunnel cannot delete either");
+  assert.equal(await count(), saved, "nothing was deleted");
 });
 
 test("a turn still running during a reset does not bring back its old read-back", async () => {
