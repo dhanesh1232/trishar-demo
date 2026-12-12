@@ -1,0 +1,12 @@
+{
+  // For the editor only: Node runs the .ts files as they are and never reads this file.
+  // It lets VS Code accept the ".ts" import endings Node needs, so no quick fix strips them.
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "module": "nodenext",
+    "target": "esnext",
+    "skipLibCheck": true
+  },
+  "include": ["src", "test", "scripts"]
+}
