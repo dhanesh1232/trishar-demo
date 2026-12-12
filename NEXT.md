@@ -21,6 +21,35 @@ Each is one commit with one test. Run the linked tests, then the full `npm test`
 - Every text and button colour keeps readable contrast (WCAG AA). Telugu text must render well in the chosen font.
 - Change only the colour, font and spacing values at the top of the page's style. Show before and after screenshots at 375 px and 1440 px.
 
+### 3. Low priority, after 1 and 2: reminders by voice, and leads
+
+Found by the founder's voice tests on 12 and 13 Dec 2026.
+
+- First of these (a wrong fact): after a reload, "please remove that Dhanesh reminder for tomorrow" got
+  "I did not save a reminder for Dhanesh", but the reminder was saved. No fixed reply says that: ERIX's model
+  made it up, because it cannot read Trishar's reminders. Rule: Trishar never states a fact it has not checked.
+  Fix: reminder phrases stay in Trishar's own flow, which reads the saved reminders; ERIX's model is told it
+  cannot see them. About 45 minutes.
+- "Show the reminders for tomorrow" by voice is not understood ("tell me again"). Add a "list reminders" request
+  with a day filter, read from the saved reminders. About 45 minutes.
+- "Remove Dhanesh reminder for tomorrow" only works as "undo", for the last save, within 5 minutes. Add removing
+  a saved reminder by name and day, of any age and after a reload. Removed at once and verified by reading back;
+  "undo" brings it back (Guard: an action at once needs an undo). About 1 hour.
+- Day words: weekday names ("Monday", "somavaram") are not understood, only today, tomorrow and day after.
+  A reminder set on Saturday for Monday must be found on Sunday as "tomorrow". About 30 minutes.
+- "Send WhatsApp" asked back something like "Show WhatsApp?". Repeat the test, read the activity log, and fix
+  the read-back wording. About 30 minutes, after the cause is known.
+- New request: "Trishar, add Dhanesh lead with this number". Needs a decision before building:
+  - Adding a lead in ERIX is a change in another app, so it waits for a yes (Guard). ERIX lists
+    crm_contacts_create, but Trishar does not use it yet.
+  - The number is read back and checked: an Indian mobile has 10 digits and starts with 6 to 9.
+    "9878745543210" has 13 digits and would be refused.
+  - A copy in Trishar's own memory, used when ERIX is off, means customer phone numbers stay on the
+    laptop. That needs a delete path and is a privacy risk; the founder decides.
+  - About 2 to 3 hours with tests.
+- Memory across sessions: what was said and done before a reload is kept (activity, reminders), so an old
+  reminder can be found, removed, or used again. This joins Memory plan B below. About 1 to 2 hours.
+
 ## After the finale: data dashboard (laptop only)
 
 Decided 12 Dec 2026: not for the finale. Build later, and open it only on the laptop that runs Trishar.
