@@ -341,6 +341,18 @@ const undoPhrase = (s: string) => {
 
 export const neutral = (text: string) => NEUTRAL.test(norm(text));
 
+// Hands-free: speech reaches the brain only when it starts with the wake word, written the ways
+// speech-to-text writes it ("Trishar", "Hey Trisha, …", "త్రిషా", "त्रिशा"). "Trishala" and a name
+// said mid-sentence do not wake it.
+const WAKE =
+  /^(?:(?:hey|hi|hello|ok|okay|o)[\s,]+)?(?:trish(?:aa?r|aa?)|tri sha(?:r)?|త్రిష(?:ార్|ా|ర్)?|త్రిశా|त्रि(?:शार|षार|शा|षा)|திரிஷா|ത്രിഷ|തൃഷ)(?=[\s,.!?।:;-]|$)[\s,.!?।:;-]*/iu;
+/** The request after the wake word; "" when only the name was said; null when there is no wake word. */
+export const afterWake = (text: string): string | null => {
+  const t = text.trim().normalize("NFC");
+  const m = WAKE.exec(t);
+  return m ? t.slice(m[0].length).trim() : null;
+};
+
 /** True when this phrase will go to Claude (so the page can play a short filler meanwhile). */
 export const needsClaude = (text: string, now: Date) => claudeOn && !fast(text, now);
 

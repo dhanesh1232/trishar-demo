@@ -187,6 +187,36 @@ await check("Speech-to-text fails: message + Retry, then Retry works", async () 
   }
 });
 
+await check("Hands-free: talk in the shop shows nothing; “Trishar, …” is answered; off stops the mic", async () => {
+  const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.speech}`, "--use-fake-ui-for-media-stream"]);
+  const room = "Ravi, pass me that sugar packet";
+  try {
+    fake.mode.transcript = room;
+    const stt = fake.calls.stt;
+    await page.click("#handsfree");
+    await page.waitForFunction(() => document.body.dataset.state === "waiting");
+    for (let i = 0; i < 150 && fake.calls.stt === stt; i++) await page.waitForTimeout(100);
+    must(fake.calls.stt > stt, "hands-free sent nothing to speech-to-text");
+    await page.waitForTimeout(1000);
+    must((await page.locator("#log li").count()) === 0, "talk in the shop appeared in the conversation");
+    fake.mode.transcript = "Trishar, which customers have pending follow-ups?";
+    await page.waitForFunction(() => /Ramesh/.test(document.querySelector("#log .bot")?.textContent ?? ""), null, { timeout: 25_000 });
+    fake.mode.transcript = room;
+    const heard = await last(page, "#log .me");
+    must(/Heard as\s*which customers/.test(heard ?? ""), `heard: ${heard}`);
+    await page.click("#handsfree");
+    must((await page.getAttribute("#handsfree", "aria-pressed")) === "false", "the switch did not turn off");
+    await page.waitForTimeout(1500); // a take already on its way may finish
+    const off = fake.calls.stt;
+    await page.waitForTimeout(6000);
+    must(fake.calls.stt === off, "the mic kept sending after hands-free was turned off");
+    return `room talk ignored, then "${heard}" answered; off sent nothing more`;
+  } finally {
+    reset();
+    await browser.close();
+  }
+});
+
 await check("Claude hangs: a filler plays within 0.5 s, then the quick rules answer; no Claude note", async () => {
   const { browser, page } = await open();
   try {

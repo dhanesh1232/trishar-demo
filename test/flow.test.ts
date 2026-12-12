@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { clock, fast, neutral, rules } from "../src/brain.ts";
+import { afterWake, clock, fast, neutral, rules } from "../src/brain.ts";
 import { istDate, respond, type Customer, type Intent, type Reminder, type Session } from "../src/flow.ts";
 import { level, LEVELS } from "../src/guard.ts";
 import { spokenWhen } from "../src/words.ts";
@@ -129,6 +129,18 @@ test("Guard's table: only an action with an undo runs at once; customers, other 
   const asked = respond(ask("set_reminder", { date: "2026-11-29", time: "10:00" }), {}, now, customers, (r) => saved.push(...r));
   assert.equal(saved.length, 5, "the default still waits for a yes");
   assert.match(asked.display, /\?$/);
+});
+
+test("wake word: the request after it, in the ways speech-to-text writes the name; nothing without it", () => {
+  assert.equal(afterWake("Trishar, which customers have pending follow-ups?"), "which customers have pending follow-ups?");
+  assert.equal(afterWake("Hey Trisha set reminder for them tomorrow at 10 am"), "set reminder for them tomorrow at 10 am");
+  assert.equal(afterWake("ok trishar undo it"), "undo it");
+  assert.equal(afterWake("త్రిషా pending follow-ups ఎవరికి ఉన్నాయి"), "pending follow-ups ఎవరికి ఉన్నాయి");
+  assert.equal(afterWake("त्रिशा, कल दस बजे याद दिलाना"), "कल दस बजे याद दिलाना");
+  assert.equal(afterWake("Trishar."), "", "only the name");
+  for (const room of ["which customers have pending follow-ups", "Trishala came yesterday", "I told Trishar's brother", "please call Trisha tomorrow", ""]) {
+    assert.equal(afterWake(room), null, room);
+  }
 });
 
 test("undo: only the last save, once, within five minutes; only a whole phrase, in any of its forms", () => {

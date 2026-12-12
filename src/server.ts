@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { record, recent, type Did } from "./activity.ts";
-import { askClaude, claudeOn, fast, namesReady, naming, needsClaude, neutral, rules, spokenNames, understand, wantsConnect, type Understood } from "./brain.ts";
+import { afterWake, askClaude, claudeOn, fast, namesReady, naming, needsClaude, neutral, rules, spokenNames, understand, wantsConnect, type Understood } from "./brain.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
 import { demoCheck } from "./demo-check.ts";
@@ -241,7 +241,8 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
     if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing. Please type instead.", "VOICE_OFF");
     if (capped) return fail(c, 400, "Today's spend limit is reached. Please type instead.", "CAPPED");
-    const audio = (await c.req.parseBody()).audio;
+    const form = await c.req.parseBody();
+    const audio = form.audio;
     if (!(audio instanceof File) || audio.size === 0) return fail(c, 400, "No recording reached me. Please try again.", "BAD_AUDIO");
     const type = audio.type.split(";")[0];
     if (!AUDIO_TYPES.has(type)) return fail(c, 415, "This browser records in a format I can't read. Please type instead.", "BAD_AUDIO_TYPE");
@@ -254,6 +255,14 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       return why === "timed out"
         ? fail(c, 502, "The speech service is slow right now. Tap Retry, or type instead.", "STT_TIMEOUT")
         : fail(c, 502, "The speech service didn't answer. Tap Retry, or type instead.", "STT_FAILED");
+    }
+    // Hands-free: the page sends all the speech it hears. Only speech that starts with the wake
+    // word goes on to the brain; the rest stops here and is never logged or kept.
+    if (form.wake === "1") {
+      const rest = afterWake(text);
+      if (rest === null) return c.json({ success: true, ignored: true });
+      if (!rest) return c.json({ success: true, woke: true }); // only "Trishar": the page listens for the request
+      text = rest;
     }
     if (!text) return fail(c, 422, "I couldn't hear any words. Tap the mic and speak again.", "NO_SPEECH");
     voiced = true;

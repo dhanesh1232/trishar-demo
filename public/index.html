@@ -84,7 +84,17 @@
     .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.125rem; letter-spacing: -.01em; }
     .brand i { width: 24px; height: 24px; border-radius: 8px; background: var(--text); display: grid; place-items: center; }
     .brand i::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--bg); }
-    .top small { color: var(--muted); font-size: .875rem; }
+    .top small { color: var(--muted); font-size: .875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* Hands-free switch: on, Trishar listens all the time and acts only after its name. */
+    #handsfree {
+      margin-left: auto; flex: none; white-space: nowrap; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 20px;
+      border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: .875rem; font-weight: 600; box-shadow: var(--sh-1);
+    }
+    #handsfree i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    #handsfree[aria-pressed="true"] { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+    @media (prefers-reduced-motion: no-preference) {
+      body[data-state="waiting"] #handsfree i { animation: blink 1.6s ease-in-out infinite; }
+    }
     .banner { margin: 0 16px 8px; padding: 8px 16px; border-radius: var(--r); background: var(--warn-bg); color: var(--warn-ink); font-size: .875rem; }
 
     /* Conversation */
@@ -276,6 +286,7 @@
       <header class="top">
         <span class="brand"><i aria-hidden="true"></i>Trishar</span>
         <small>· your shop assistant</small>
+        <button type="button" id="handsfree" aria-pressed="false" hidden><i aria-hidden="true"></i>Hands-free</button>
       </header>
       <div id="banners" role="status"></div>
 
@@ -283,7 +294,7 @@
         <section id="empty" aria-labelledby="hello">
           <p class="hello"><span lang="te">నమస్తే!</span> Namaste.</p>
           <h1 id="hello">I'm Trishar. Ask me who needs a follow-up.</h1>
-          <p>I find customers you need to call back and set reminders for them, in Telugu, English or both. I always check with you before saving.</p>
+          <p>I find customers you need to call back and set reminders for them, in Telugu, English or both. Reminders save at once, and "undo" takes one back. Anything a customer sees waits for your yes. Turn on Hands-free and start with "Trishar…".</p>
           <div class="prompts">
             <button type="button" class="prompt" data-say="Which customers have pending follow-ups?"><small>Ask in English</small><span>Which customers have pending follow-ups?</span></button>
             <button type="button" class="prompt" data-say="Pending follow-ups ఎవరికి ఉన్నాయి?"><small>Telugu + English</small><span>Pending follow-ups ఎవరికి ఉన్నాయి?</span></button>
@@ -369,9 +380,12 @@
     const FLOOR_MAX = 0.04;
     // A read-back waits this long for a spoken yes or no; then it is cancelled.
     const CONFIRM_MS = 10000;
+    // Hands-free: with no speech for this long the mic starts a fresh take, so at most this much
+    // quiet goes to speech-to-text (paid per second) ahead of what was said.
+    const WAKE_IDLE_MS = 3000;
     const TZ = "Asia/Kolkata";
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
-    let busy = false, unlocked = false, rec = null, lastTap = -Infinity, lastVoiced = false;
+    let busy = false, unlocked = false, rec = null, lastTap = -Infinity, lastVoiced = false, handsFree = false, opening = false;
 
     const ICON = {
       tick: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -417,6 +431,12 @@
         const timer = el("span", "timer", "0:00");
         timer.setAttribute("aria-hidden", "true");
         state.replaceChildren(label("Listening…"), wave, timer, el("span", "", "Tap to stop"));
+      } else if (kind === "waiting") {
+        const wave = el("canvas");
+        wave.id = "wave";
+        wave.hidden = calm.matches;
+        wave.setAttribute("aria-hidden", "true");
+        state.replaceChildren(label("Say “Trishar”, then your request"), wave);
       } else if (kind === "starting") {
         state.replaceChildren(label("Getting ready…"), deco("dots", 3));
       } else if (kind === "thinking") {
@@ -425,7 +445,7 @@
         state.replaceChildren(label("Speaking…"), deco("bars", 4));
         button(state, "Stop", stop, "");
       } else {
-        state.replaceChildren(mic.hidden ? "" : "Tap the mic and speak");
+        state.replaceChildren(mic.hidden ? "" : handsFree ? "Hands-free: say “Trishar”, or tap the mic" : "Tap the mic and speak");
       }
     }
 
@@ -622,7 +642,7 @@
     function andThen(r) {
       if (!r.listen || !lastVoiced || mic.hidden) return undefined;
       return () => {
-        if (busy || rec) return;
+        if (busy || rec || opening) return;
         if (r.listen === "confirm") listen({ wait: CONFIRM_MS, onNothing: () => turn({ timeout: true }) });
         else listen({ onNothing: () => {} });
       };
@@ -652,20 +672,24 @@
       }, 5000);
     }
 
-    async function turn(said, mine) {
+    async function turn(said, mine, wake = false) {
       if (busy) return;
       unlockAudio();
       stopSpeaking();
-      $("empty").hidden = true;
-      setChips(false);
       setBusy(true);
-      setState("thinking");
       const isText = typeof said === "string";
       const gaveUp = said?.timeout === true; // nobody answered a read-back
-      if (!mine && !gaveUp) {
-        mine = bubble("me", isText ? said : "🎤 …");
-      }
-      const wait = bubble("bot wait", "…");
+      // Hands-free speech shows nothing until the server says it began with "Trishar".
+      let wait = null, woke = false;
+      const begin = () => {
+        if (wait) return;
+        $("empty").hidden = true;
+        setChips(false);
+        setState("thinking");
+        if (!mine && !gaveUp) mine = bubble("me", isText ? said : "🎤 …");
+        wait = bubble("bot wait", "…");
+      };
+      if (!wake) begin();
       try {
         const init = { method: "POST", headers: { "x-session": sid } };
         if (isText || gaveUp) {
@@ -674,6 +698,7 @@
         } else {
           init.body = new FormData();
           init.body.append("audio", said, "turn");
+          if (wake) init.body.append("wake", "1");
         }
         const heard = (r) => {
           if (r.voiced) mine.replaceChildren(el("small", "", "Heard as"), r.heard);
@@ -681,9 +706,13 @@
         if (!gaveUp) lastVoiced = !isText;
         let fillerDone = Promise.resolve();
         const r = await api("/api/turn", init, (first) => {
+          begin();
           heard(first);
           if (first.filler) fillerDone = filler(first.filler);
         });
+        if (r.ignored) return; // talk in the shop, not for Trishar
+        if (r.woke) return void (woke = true); // only the name: listen for the request now
+        begin();
         heard(r);
         show(wait, r);
         if (r.notice) bubble("note", r.notice);
@@ -703,18 +732,25 @@
           setChips(true);
           return setState("");
         }
+        if (wake && !wait) {
+          if (err.code === "NO_SPEECH") return; // only noise
+          // Any other failure stops hands-free, so it is said once and not every few seconds.
+          setHandsFree(false);
+          begin();
+        }
         if (!isText && mine.textContent === "🎤 …") mine.textContent = "🎤";
         wait.className = "err";
         wait.innerHTML = ICON.alert;
         const body = el("div", "", el("span", "", err.message));
         wait.append(body);
         const retryable = !["VOICE_OFF", "CAPPED", "BAD_AUDIO_TYPE", "BAD_TEXT", "NO_SPEECH"].includes(err.code);
-        if (retryable) button(body, "Retry", () => (wait.remove(), turn(said, mine)));
+        if (retryable) button(body, "Retry", () => (wait.remove(), turn(said, mine, wake)));
         wait.scrollIntoView({ block: "end" });
         setChips(true);
         setState("");
       } finally {
         setBusy(false);
+        if (woke) listen();
       }
     }
 
@@ -885,15 +921,21 @@
     // sends nothing if no speech came at all. Loudness is judged against the room's own level,
     // measured in the first moment, so a noisy shop does not count as speech.
     // `wait` is how long to stay open with no speech; `onNothing` replaces the "didn't hear" note.
-    async function listen({ wait = NO_SPEECH_MS, onNothing } = {}) {
+    // `wake`: hands-free, waiting for "Trishar"; the take goes to the server marked so.
+    async function listen({ wait = NO_SPEECH_MS, onNothing, wake = false } = {}) {
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+        if (wake) setHandsFree(false);
         return bubble("err", "The microphone needs https or localhost. Please type instead.");
       }
+      opening = true; // the mic opens asynchronously: no second take meanwhile
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       } catch {
+        if (wake) setHandsFree(false);
         return bubble("err", "Microphone access was blocked. Allow it in the browser settings, or type instead.");
+      } finally {
+        opening = false;
       }
       const ctx = new AudioContext();
       const meter = ctx.createAnalyser();
@@ -904,16 +946,17 @@
       const levels = [];
       const recorder = new MediaRecorder(stream);
       const started = performance.now();
-      let floor = null, spoke = false, quietSince = null, why = "manual";
+      let floor = null, spoke = false, quietSince = null, why = "manual", after = null;
       recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       const end = (reason) => {
         if (recorder.state !== "recording") return;
         why = reason;
         recorder.stop();
       };
-      rec = { stop: () => end("manual") };
-      setMic(true);
-      setState("listening");
+      // skip: drop this take unsent, then run `next` once the mic is closed.
+      rec = { stop: () => end("manual"), wake, skip: (next) => ((after = next), end("skip")) };
+      if (!wake) setMic(true);
+      setState(wake ? "waiting" : "listening");
       const wave = $("wave"), timer = state.querySelector(".timer");
       const pen = wave.getContext("2d");
       const dpr = devicePixelRatio || 1;
@@ -930,13 +973,13 @@
         if (spoke && quietSince !== null && t - quietSince > QUIET_MS) end("quiet");
         else if (!spoke && t > wait) end("nothing");
         else if (t > MAX_MS) end("long");
-        timer.textContent = `0:${String(Math.floor(t / 1000)).padStart(2, "0")}`;
+        if (timer) timer.textContent = `0:${String(Math.floor(t / 1000)).padStart(2, "0")}`;
         // Live waveform: the last 16 loudness readings as bars.
         levels.push(Math.min(1, level * 10));
         if (levels.length > 16) levels.shift();
         if (!wave.hidden) {
           pen.clearRect(0, 0, wave.width, wave.height);
-          pen.fillStyle = getComputedStyle(document.body).getPropertyValue("--rec");
+          pen.fillStyle = getComputedStyle(document.body).getPropertyValue(wake ? "--accent" : "--rec");
           levels.forEach((v, i) => {
             const h = Math.max(3 * dpr, v * wave.height);
             pen.fillRect(i * 6 * dpr, (wave.height - h) / 2, 3 * dpr, h);
@@ -949,10 +992,11 @@
         ctx.close();
         rec = null;
         setMic(false);
-        setState("");
+        if (!wake || why === "skip") setState(""); // hands-free keeps "Say Trishar" between takes
+        if (why === "skip") return after?.();
         if (why === "nothing") return onNothing ? onNothing() : bubble("note", "I didn't hear anything. Tap the mic and speak, or type.");
-        if (why === "long") bubble("note", "I stopped listening after 15 seconds.");
-        turn(new Blob(chunks, { type: recorder.mimeType }));
+        if (why === "long" && !wake) bubble("note", "I stopped listening after 15 seconds.");
+        turn(new Blob(chunks, { type: recorder.mimeType }), undefined, wake);
       };
       recorder.start(250);
     }
@@ -962,11 +1006,30 @@
       if (now - lastTap < 400) return; // a double tap is one tap
       lastTap = now;
       unlockAudio();
+      if (opening) return;
+      if (rec?.wake) return rec.skip(() => listen()); // a tap wakes Trishar: no name needed
       if (rec) return rec.stop();
       if (busy) return;
       stopSpeaking(); // talking over Trishar interrupts it
       listen();
     };
+
+    // Hands-free: one tap turns it on (browsers open the mic only after a tap). Then Trishar listens
+    // whenever it is not thinking or speaking, and the server acts only on speech that starts with its name.
+    const hf = $("handsfree");
+    function setHandsFree(on) {
+      handsFree = on;
+      hf.setAttribute("aria-pressed", String(on));
+      hf.setAttribute("aria-label", on ? "Hands-free is on. Tap to turn it off" : "Turn on hands-free");
+      if (!on && rec?.wake) rec.skip();
+      else if (!busy && !rec && document.body.dataset.state !== "speaking") setState("");
+    }
+    hf.onclick = () => (unlockAudio(), setHandsFree(!handsFree));
+    setInterval(() => {
+      if (handsFree && !busy && !rec && !opening && player.paused && document.body.dataset.state !== "speaking") {
+        listen({ wait: WAKE_IDLE_MS, wake: true, onNothing: () => {} });
+      }
+    }, 400);
 
     $("form").onsubmit = (e) => {
       e.preventDefault();
@@ -1038,6 +1101,7 @@
         if (s.voiceMissing) banners.push("Voice off: SARVAM_API_KEY missing. Type instead.");
         $("banners").replaceChildren(...banners.map((t) => el("p", "banner", t)));
         mic.hidden = !s.voice || !window.MediaRecorder;
+        hf.hidden = mic.hidden;
         document.body.classList.toggle("voice-off", mic.hidden);
         setBusy(false);
         setState("");

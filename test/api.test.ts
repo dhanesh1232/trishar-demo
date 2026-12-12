@@ -14,9 +14,10 @@ const sid = () => randomBytes(16).toString("hex");
 
 const say = (url: string, session: string, text: string) =>
   fetch(`${url}/api/turn`, { method: "POST", headers: { "x-session": session, "content-type": "application/json" }, body: JSON.stringify({ text }) });
-function speak(url: string, session: string, words: string, type = "audio/webm") {
+function speak(url: string, session: string, words: string, type = "audio/webm", wake = false) {
   const form = new FormData();
   form.append("audio", new Blob([`say:${words}`], { type }), "turn");
+  if (wake) form.append("wake", "1");
   return fetch(`${url}/api/turn`, { method: "POST", headers: { "x-session": session }, body: form });
 }
 // The reply of a turn, whether plain JSON or streamed (the last NDJSON line).
@@ -56,6 +57,22 @@ test("voice turn: heard text, reply, and audio that streams and answers byte ran
   assert.equal(probe.status, 206);
   assert.equal(probe.headers.get("content-range"), `bytes 0-1/${4 * 4096}`);
   assert.equal(fake.calls.tts, ttsBefore + 1, "replays reuse the clip; Sarvam is paid once");
+});
+
+test("hands-free: talk in the shop never reaches the brain; with the wake word, only the request does", async () => {
+  reset();
+  const s = sid();
+  const claude = fake.calls.claude;
+  const heard = async (words: string) => (await speak(app.url, s, words, "audio/webm", true)).json();
+  assert.deepEqual(await heard("Ravi, pass me that sugar packet please"), { success: true, ignored: true });
+  assert.deepEqual(await heard("Trishala will come in the evening"), { success: true, ignored: true });
+  assert.equal(fake.calls.claude, claude, "the room's talk is not sent to Claude");
+  assert.deepEqual(await heard("Trishar"), { success: true, woke: true }, "only the name: the page listens for the request");
+  const r = await final(await speak(app.url, s, "Hey Trishar, which customers have pending follow-ups?", "audio/webm", true));
+  assert.equal(r.heard, "which customers have pending follow-ups?");
+  assert.match(r.display, /Ramesh/);
+  const tapped = await (await speak(app.url, s, "Which customers have pending follow-ups?")).json();
+  assert.match(tapped.display, /Ramesh/, "a tap on the mic needs no wake word");
 });
 
 test("keys never reach the browser: page, scripts and every API response", async () => {
