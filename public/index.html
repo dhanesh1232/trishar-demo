@@ -141,6 +141,8 @@
     .done .tick { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); }
     .done strong { display: block; font-size: 1.0625rem; }
     .done span { color: var(--muted); font-size: .9375rem; }
+    .done .tick { flex: none; } /* the text wraps, never the tick */
+    .done .small-btn { display: flex; width: fit-content; } /* Undo on its own line under the text */
     .done.settled { opacity: .6; padding-block: 8px; }
 
     /* Empty state */
@@ -585,9 +587,10 @@
       li.className = "bot done";
       const tick = el("span", "tick");
       tick.innerHTML = ICON.tick;
-      li.replaceChildren(tick, el("div", "", el("strong", "", `${r.savedCount} ${r.savedCount === 1 ? "reminder" : "reminders"} saved`), el("span", "", lastWhen ?? r.display)));
+      const text = el("div", "", el("strong", "", `${r.savedCount} ${r.savedCount === 1 ? "reminder" : "reminders"} saved`), el("span", "", lastWhen ?? r.display));
+      li.replaceChildren(tick, text);
       // Saved without asking, so taking it back is one tap as well as one word.
-      button(li, "Undo", () => turn("undo")).setAttribute("aria-label", "Undo this save");
+      button(text, "Undo", () => turn("undo")).setAttribute("aria-label", "Undo this save");
       setTimeout(() => li.classList.add("settled"), 1400);
     }
 
