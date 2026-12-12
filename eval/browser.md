@@ -1,6 +1,6 @@
 # Browser checks
 
-Run 2026-12-12T17:43:43.583Z in headless Chromium at 375 px against the fake Sarvam and Claude, with fake microphone input. 18/18 pass.
+Run 2026-12-12T18:07:37.267Z in headless Chromium at 375 px against the fake Sarvam and Claude, with fake microphone input. 18/18 pass.
 
 | Case | Result | What happened |
 |---|---|---|
@@ -13,7 +13,7 @@ Run 2026-12-12T17:43:43.583Z in headless Chromium at 375 px against the fake Sar
 | Two minutes of talk: stops at 15 s, still answers | pass | stopped at 15.1 s with a note, then answered |
 | Speech-to-text fails: message + Retry, then Retry works | pass | "The speech service didn't answer. Tap Retry, or type instead.Retry" then Retry answered |
 | Hands-free: talk in the shop shows nothing; “Trishar, …” is answered; off stops the mic | pass | room talk ignored, then "Heard aswhich customers have pending follow-ups?" answered; off sent nothing more |
-| Claude hangs: a filler plays within 0.5 s, then the quick rules answer; no Claude note | pass | filler started 45 ms after sending; the rules answered in 8.4 s with no note |
+| Claude hangs: a filler plays within 0.5 s, then the quick rules answer; no Claude note | pass | filler started 47 ms after sending; the rules answered in 8.5 s with no note |
 | Voice reply fails: text stays, Try voice again works | pass | text shown, voice note with button; second try played |
 | Autoplay refused (iOS rule, simulated): Play reply button, one tap plays | pass | play was refused, the button appeared, one tap played it |
 | Double tap on a quick reply sends one turn; a reminder saves at once, once; Undo takes it back | pass | double tap sent 1 turn; a yes after it: "There's nothing to confirm right now. Ask me who needs a follow-up."; 5 saved, then Undo left 0 |

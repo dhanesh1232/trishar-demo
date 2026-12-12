@@ -301,7 +301,9 @@ await check("Double tap on a quick reply sends one turn; a reminder saves at onc
     must((await page.locator("#count").textContent()) === "5", "saved count is not 5");
     await page.click("#log .done button >> text=Undo");
     await idle(page);
-    must((await page.locator("#count").textContent()) === "0", "Undo left reminders saved");
+    // The side panel reloads its count after the reply is shown: wait for it, do not race it.
+    const cleared = await page.waitForFunction(() => document.getElementById("count")!.textContent === "0", null, { timeout: 5000 }).then(() => true, () => false);
+    must(cleared, "Undo left reminders saved");
     return `double tap sent ${fromDouble} turn; a yes after it: "${again}"; 5 saved, then Undo left 0`;
   } finally {
     await browser.close();
@@ -350,7 +352,8 @@ await check("Reset demo (from the phone's sheet): asks first, then reminders are
   try {
     await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am, saved at once
     await idle(page);
-    must((await page.locator("#count").textContent()) !== "0", "nothing saved to reset");
+    const saved = await page.waitForFunction(() => document.getElementById("count")!.textContent !== "0", null, { timeout: 5000 }).then(() => true, () => false);
+    must(saved, "nothing saved to reset");
     let asked = "";
     page.once("dialog", (d) => ((asked = d.message()), d.accept()));
     await page.click("#lists");
