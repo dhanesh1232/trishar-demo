@@ -34,12 +34,19 @@
     code { display: block; font-size: .8rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-top: 8px; overflow-wrap: anywhere; }
     .err { color: var(--err); font-size: .85rem; }
     :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    /* Trishar Console design (13 Dec 2026): its colours, type and card shape. */
+    :root { --bg: #f4f7f6; --surface: #ffffff; --text: #0e1a18; --muted: #4a5b58; --line: #dde5e3; --brand: #0b6e63; --brand-text: #ffffff; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0e1a18; --surface: #16231f; --text: #e6efed; --muted: #9fb3ae; --line: #2a3a36; --brand: #19c2a8; --brand-text: #0e1a18; } }
+    body { font-family: Inter, "Noto Sans Telugu", system-ui, sans-serif; }
+    h1, h2 { font-family: "Space Grotesk", Inter, system-ui, sans-serif; letter-spacing: -.01em; }
+    h1 { color: var(--text); }
+    .replies, article { border-radius: 22px; padding: 16px 18px; }
   </style>
 </head>
 <body>
   <main>
     <h1>Trishar voices</h1>
-    <p>The same three replies in every Telugu-capable Sarvam voice. Listen and pick by ear; nothing is pre-picked. Each sample is made on its first play (about 2 seconds) and kept, so a second play is instant and costs nothing.</p>
+    <p>Replies in Telugu and English, as Trishar speaks them, and a sample line in Hindi, Tamil, Malayalam and Kannada, in every listed Sarvam voice. Listen and pick by ear; nothing is pre-picked. Each sample is made on its first play (about 2 seconds) and kept, so a second play is instant and costs nothing.</p>
     <p>To use a voice: copy its line into <strong>.env</strong>, then run <strong>docker compose up -d --force-recreate</strong>.</p>
     <p id="status" role="status"></p>
     <dl class="replies" id="replies"></dl>

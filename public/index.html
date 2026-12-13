@@ -8,7 +8,7 @@
   <title>Trishar</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
   <style>
     :root {
       --bg: #f6f6f3;
@@ -282,6 +282,20 @@
     .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px; }
     .sheet-head h2 { margin: 0; font-size: 1.0625rem; }
     #side.in-sheet { display: flex; flex-direction: column; gap: 16px; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
+    /* Trishar Console design (13 Dec 2026): its colours, type and card shape. The layout stays. */
+    :root {
+      --bg: #f4f7f6; --surface: #ffffff; --surface-2: #eef3f2; --text: #0e1a18; --muted: #4a5b58; --line: #dde5e3;
+      --accent: #0b6e63; --accent-ink: #ffffff; --ink: #0e1a18; --teal: #19c2a8; --r: 18px;
+      --display: "Space Grotesk", Inter, system-ui, sans-serif;
+      --sh-mic: 0 0 0 8px rgb(25 194 168 / 16%), 0 10px 24px rgb(11 110 99 / 28%);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0e1a18; --surface: #16231f; --surface-2: #1c2b27; --text: #e6efed; --muted: #9fb3ae; --line: #2a3a36; --accent: #19c2a8; --accent-ink: #0e1a18; }
+    }
+    h1, h2, .brand { font-family: var(--display); letter-spacing: -.01em; }
+    .brand i { width: 30px; height: 30px; border-radius: 10px; background: var(--teal); }
+    .brand i::after { background: var(--ink); }
+    .card { border: 1px solid var(--line); border-radius: 22px; box-shadow: none; padding: 20px; }
   </style>
 </head>
 <body data-state="">
