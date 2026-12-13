@@ -296,7 +296,7 @@
     <div class="convo">
       <header class="top">
         <span class="brand"><i aria-hidden="true"></i>Trishar</span>
-        <small>· your shop assistant</small>
+        <small>· your business assistant</small>
         <button type="button" id="handsfree" aria-pressed="false" hidden><i aria-hidden="true"></i>Hands-free</button>
         <nav class="pages" aria-label="Pages">
           <a href="/" aria-current="page">Talk</a>
@@ -696,12 +696,14 @@
           if (err.code) clearInterval(callWatch); // no call is followed any more
           return;
         }
-        if (!r.done || busy || rec) return;
+        if (!r.done) return;
+        // The call's result, and its "add a note?" ask, always show: the server now waits for that answer.
+        // Only its voice waits while the owner is speaking or a turn is under way.
         clearInterval(callWatch);
         const li = bubble("bot", "");
         show(li, r);
         loadActivity();
-        if (r.speechId) speak(r.speechId, li, andThen(r));
+        if (r.speechId && !busy && !rec) speak(r.speechId, li, andThen(r));
       }, 5000);
     }
 

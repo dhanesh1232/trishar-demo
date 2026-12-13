@@ -52,6 +52,8 @@ const ACTION_YES: Record<string, string[]> = {
 // "Sure, no problem" is a yes: its "no" is not a no.
 const NO_PROBLEM = /\b(no problems?|no issues?|not a problem|no worries|why not)\b/g;
 export const okPhrase = (text: string) => norm(text).replace(NO_PROBLEM, "ok");
+/** "Got it", "noted", "understood": the owner heard something, which is not a yes to anything. */
+export const acknowledged = (text: string) => /\b(got it|noted|understood|i see|thanks|thank you)\b/.test(norm(text));
 /** The phrase names an action other than the one read back: "okay, call" while a WhatsApp waits. */
 export const otherAction = (text: string, kind: string) => {
   const words = okPhrase(text).split(/\s+/);
