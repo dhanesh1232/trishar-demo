@@ -60,6 +60,11 @@ const replies = [
   { id: "list-te", label: "Pending list (Tenglish)", lang: "te" as const, text: respond({ intent: "list_pending", date: null, time: null, lang: "te" }, {}, now, customers, () => {}, { rng: first }).speech },
   { id: "readback-te", label: "Read-back (Tenglish)", lang: "te" as const, text: respond({ intent: "set_reminder", date: istDate(now, 1), time: "10:00", lang: "te" }, {}, now, customers, () => {}, { rng: first }).speech },
   { id: "readback-en", label: "Read-back (English)", lang: "en" as const, text: respond({ intent: "set_reminder", date: istDate(now, 1), time: "10:00", lang: "en" }, {}, now, customers, () => {}, { rng: first }).speech },
+  // Heard on this page only: Trishar itself speaks Telugu and English. Sarvam gets e.g. hi-IN.
+  { id: "list-hi", label: "Pending list (Hindi)", lang: "hi", text: "आज 5 ग्राहकों का फ़ॉलो-अप बाकी है। रमेश, लक्ष्मी, वेंकटेश, सुनीता और प्रसाद।" },
+  { id: "list-ta", label: "Pending list (Tamil)", lang: "ta", text: "இன்று 5 வாடிக்கையாளர்களுக்கு follow-up நிலுவையில் உள்ளது. ரமேஷ், லக்ஷ்மி, வெங்கடேஷ், சுனிதா மற்றும் பிரசாத்." },
+  { id: "list-ml", label: "Pending list (Malayalam)", lang: "ml", text: "ഇന്ന് 5 ഉപഭോക്താക്കൾക്ക് follow-up ബാക്കിയുണ്ട്. രമേഷ്, ലക്ഷ്മി, വെങ്കിടേഷ്, സുനിത, പ്രസാദ്." },
+  { id: "list-kn", label: "Pending list (Kannada)", lang: "kn", text: "ಇಂದು 5 ಗ್ರಾಹಕರಿಗೆ follow-up ಬಾಕಿ ಇದೆ. ರಮೇಶ್, ಲಕ್ಷ್ಮಿ, ವೆಂಕಟೇಶ್, ಸುನೀತಾ ಮತ್ತು ಪ್ರಸಾದ್." },
 ];
 
 // 3. The manifest. Audio is made on first play by /api/voice-sample and kept on disk, so a

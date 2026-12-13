@@ -371,6 +371,11 @@ test("voices page samples: only listed voices and replies, made once then served
   assert.equal((await fetch(url)).status, 200);
   assert.equal(fake.calls.tts, before + 1, "second play comes from disk");
   assert.equal((await fetch(url, { headers: { range: "bytes=0-1" } })).status, 206);
+  for (const lang of ["hi", "ta", "ml", "kn"]) {
+    const sample = await fetch(`${app.url}/api/voice-sample?voice=${encodeURIComponent("bulbul:v4-flash/kavitha_te_conversation")}&reply=list-${lang}`);
+    assert.equal(sample.status, 200, `${lang} sample plays`);
+    assert.equal(fake.languages.at(-1), `${lang}-IN`, `${lang} sample is made in ${lang}-IN`);
+  }
   assert.equal((await fetch(`${app.url}/api/voice-sample?voice=bulbul:v3/nobody&reply=list-te`)).status, 404);
   assert.equal((await fetch(`${app.url}/api/voice-sample?voice=${encodeURIComponent("bulbul:v3/anand")}&reply=anything`)).status, 404);
 });

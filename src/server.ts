@@ -564,7 +564,10 @@ function audioBody(c: Context, buf: Buffer) {
 
 // The /voices page's samples: fixed texts from public/voices/manifest.json in a listed voice,
 // made on first play and kept on disk. The fixed list bounds what the page can ever cost.
-type Manifest = { generated: string; replies: { id: string; lang: Lang; text: string }[]; voices: { value: string }[] };
+// A sample's lang is te or en, as Trishar speaks, or another Indian language Sarvam speaks (hi, ta,
+// ml, kn): those are heard on this page only, sent to Sarvam as e.g. hi-IN.
+type Manifest = { generated: string; replies: { id: string; lang: string; text: string }[]; voices: { value: string }[] };
+const SAMPLE_ONLY = new Set(["hi", "ta", "ml", "kn"]);
 let manifest: Manifest | null = null;
 try {
   manifest = JSON.parse(readFileSync("public/voices/manifest.json", "utf8"));
@@ -574,7 +577,7 @@ try {
 const making = new Map<string, Promise<Buffer>>();
 
 /** TTS audio kept on disk: read it, or make it once even when asked for twice at the same time. */
-function cachedTts(file: string, text: string, lang: Lang, v: Voice): Promise<Buffer> {
+function cachedTts(file: string, text: string, lang: Lang, v: Voice, extra: Record<string, unknown> = {}): Promise<Buffer> {
   try {
     return Promise.resolve(readFileSync(file));
   } catch {
@@ -583,7 +586,7 @@ function cachedTts(file: string, text: string, lang: Lang, v: Voice): Promise<Bu
   let job = making.get(file);
   if (!job) {
     if (limits.capped()) return Promise.reject(new SpeechError("capped"));
-    job = makeSample(file, text, lang, v);
+    job = makeSample(file, text, lang, v, extra);
     making.set(file, job);
     job.then(() => making.delete(file), () => making.delete(file));
     limits.spend(cost.tts(text.length, v.model));
@@ -591,8 +594,8 @@ function cachedTts(file: string, text: string, lang: Lang, v: Voice): Promise<Bu
   return job;
 }
 
-async function makeSample(file: string, text: string, lang: Lang, v: Voice): Promise<Buffer> {
-  const { res, stop } = await synthesize(text, lang, v);
+async function makeSample(file: string, text: string, lang: Lang, v: Voice, extra: Record<string, unknown>): Promise<Buffer> {
+  const { res, stop } = await synthesize(text, lang, v, extra);
   try {
     const audio = Buffer.from(await res.arrayBuffer());
     mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
@@ -613,7 +616,8 @@ app.get("/api/voice-sample", async (c) => {
   if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing.", "VOICE_OFF");
   const file = `${STORE_DIR}/voices/${manifest.generated.replace(/\D/g, "")}/${v.model.replace(/\W+/g, "-")}--${v.speaker}--${reply.id}.mp3`;
   try {
-    return audioBody(c, await cachedTts(file, reply.text, reply.lang, v));
+    const other = SAMPLE_ONLY.has(reply.lang);
+    return audioBody(c, await cachedTts(file, reply.text, reply.lang === "te" ? "te" : "en", v, other ? { language_code: `${reply.lang}-IN` } : {}));
   } catch (err) {
     const why = err instanceof SpeechError ? err.message : "failed";
     if (why === "capped") return fail(c, 429, "Today's spend limit is reached.", "CAPPED");

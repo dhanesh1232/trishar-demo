@@ -20,6 +20,7 @@ export type Fake = {
   reads: Record<string, "confirm" | "cancel" | "unknown">; // its reading of a phrase the keyword rules do not know (another language), by the phrase
   telugu: Record<string, string>; // lead names as "Claude" writes them in Telugu script
   spoken: string[]; // every text the voice was asked to say
+  languages: string[]; // the language_code of each Sarvam voice call
   room: Record<string, number>; // max_tokens of the newest "Claude" call, by the first words of its system prompt
   close: () => Promise<void>;
 };
@@ -43,6 +44,7 @@ export async function startFake(): Promise<Fake> {
     reads: {},
     telugu: { "Ravi Kumar": "రవి కుమార్", "Asha Rao": "ఆశా రావు", "Imran Shaikh": "ఇమ్రాన్ షేక్" },
     spoken: [],
+    languages: [],
     room: {},
   } as unknown as Fake;
   const server = createServer(async (req, res) => {
@@ -74,6 +76,7 @@ export async function startFake(): Promise<Fake> {
     if (service === "tts" || service === "cartesia" || service === "eleven") {
       const asked = JSON.parse(raw.toString("utf8"));
       fake.spoken.push(String(asked.text ?? asked.transcript ?? ""));
+      if (service === "tts") fake.languages.push(String(asked.language_code));
       res.writeHead(200, { "content-type": "audio/mpeg" });
       if (fake.audio) return res.end(fake.audio);
       for (let i = 0; i < 4; i++) {
