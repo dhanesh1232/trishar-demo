@@ -5,8 +5,12 @@ services:
     build: ..
     env_file: ../.env
     environment:
-      # Behind Caddy the laptop-only routes must stay shut, whatever .env says.
+      # Behind Caddy only the owner gets the owner's pages and ERIX: Trishar checks the same passcode
+      # cookie Caddy gives (TRISHAR_GATE_TOKEN). TRISHAR_ERIX_REMOTE stays off, whatever .env says.
       TRISHAR_ERIX_REMOTE: "false"
+      TRISHAR_GATE_TOKEN: ${TRISHAR_GATE_TOKEN:?run deploy/setup.sh}
+      # ERIX sends the owner back here after Allow; this exact address must be registered in ERIX.
+      TRISHAR_PUBLIC_URL: https://trishar.ecodrix.com
     volumes:
       - store:/app/store
     restart: unless-stopped

@@ -159,15 +159,37 @@ test("a phrase for Claude gets a first line at once with a filler sound; a keywo
   reset();
 });
 
-test("without ERIX, the pending list says it is sample customers, and that ERIX connects only on the owner's laptop", async () => {
+test("without ERIX, the pending list says it is sample customers, and to connect ERIX for real leads", async () => {
   reset();
   const en = await (await say(app.url, sid(), "which customers have pending follow-ups")).json();
-  assert.match(en.display, /Ramesh[\s\S]*These are sample customers\. ERIX connects only on the owner's laptop\.$/);
+  assert.match(en.display, /Ramesh[\s\S]*These are sample customers\. Connect ERIX to see your own leads\.$/);
   const te = await (await say(app.url, sid(), "Pending follow-ups evariki unnayi")).json();
-  assert.match(te.display, /ఇవి sample customers\. ERIX owner laptop లో మాత్రమే connect అవుతుంది\.$/);
+  assert.match(te.display, /ఇవి sample customers\. మీ సొంత leads కోసం ERIX connect చేయండి\.$/);
   assert.equal((await (await fetch(`${app.url}/api/pending`)).json()).source, "demo", "the card is told the list is the demo's");
   const page = await (await fetch(`${app.url}/`)).text();
-  assert.match(page, /id="psample" hidden>Sample customers\. ERIX connects only on the owner's laptop\./);
+  assert.match(page, /id="psample" hidden>Sample customers\. Connect ERIX to see your own leads\./);
+});
+
+test("hosted site: past the passcode gate the owner gets every page and ERIX; without the cookie, nothing", async () => {
+  const token = "ab12".repeat(12); // 48 hex characters, like deploy/setup.sh makes
+  const hosted = await startApp(fake.url, { TRISHAR_GATE_TOKEN: token, TRISHAR_PUBLIC_URL: "https://trishar.ecodrix.com/" });
+  // Through Caddy: a proxy header and the public host, never a laptop request.
+  const proxied = (cookie = "") => ({ "x-forwarded-for": "203.0.113.9", host: "trishar.ecodrix.com", "x-session": sid(), ...(cookie ? { cookie } : {}) });
+  const get = (path: string, cookie = "") => fetch(`${hosted.url}${path}`, { headers: proxied(cookie) });
+  try {
+    for (const cookie of ["", `trishar_gate=${"cd34".repeat(12)}`, `trishar_gate=${token.slice(0, 40)}`]) {
+      for (const path of ["/api/reminders", "/api/sessions", "/apps", "/sessions"]) assert.equal((await get(path, cookie)).status, 403, `${path} with "${cookie}"`);
+      assert.equal((await (await get("/api/connections/erix", cookie)).json()).available, false, "no ERIX card without the gate cookie");
+    }
+    const owner = `theme=dark; trishar_gate=${token}`;
+    for (const path of ["/api/reminders", "/api/sessions", "/apps", "/sessions"]) assert.equal((await get(path, owner)).status, 200, `${path} for the owner`);
+    assert.equal((await (await get("/api/connections/erix", owner)).json()).available, true);
+    const connect = await (await fetch(`${hosted.url}/api/connections/erix/connect`, { method: "POST", headers: proxied(owner) })).json();
+    assert.equal(new URL(connect.url).searchParams.get("redirect_uri"), "https://trishar.ecodrix.com/erix/callback", "ERIX returns to the hosted site");
+    assert.doesNotMatch(hosted.logs(), new RegExp(token), "the gate token is never logged");
+  } finally {
+    await hosted.stop();
+  }
 });
 
 test("text-to-speech failing or hanging: the text still arrives, audio fails fast, retry works", async () => {

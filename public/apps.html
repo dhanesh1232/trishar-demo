@@ -92,7 +92,7 @@
       actions.replaceChildren();
       if (!s.available) {
         $("erix-state").textContent = "Laptop only";
-        $("erix").replaceChildren(el("p", "muted", "Connected apps open only on the laptop that runs Trishar."));
+        $("erix").replaceChildren(el("p", "muted", "Connected apps are only for the owner: on the laptop that runs Trishar, or signed in with the passcode."));
         return s;
       }
       const tag = $("erix-state");
@@ -177,7 +177,7 @@
       }
       const entries = (body.entries ?? []).slice(0, 25);
       if (!entries.length) {
-        ul.replaceChildren(el("li", "", el("span", "muted", body.available === false ? "Shown only on the laptop that runs Trishar." : "Nothing yet. Ask Trishar on the Talk page.")));
+        ul.replaceChildren(el("li", "", el("span", "muted", body.available === false ? "Shown only to the owner." : "Nothing yet. Ask Trishar on the Talk page.")));
         return;
       }
       ul.replaceChildren(...entries.map((e) => el("li", "",
