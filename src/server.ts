@@ -45,6 +45,7 @@ const limits = new Limits({
   perMinute: num("TURNS_PER_MINUTE", 10),
   perDay: 200,
   capInr: num("DAILY_SPEND_CAP_INR", 200), // founder's pick, 28 Nov 2026
+  monthCapInr: num("MONTHLY_SPEND_CAP_INR", 3000), // founder's pick, 13 Dec 2026: ₹200 a day, ₹3,000 a month
   file: `${STORE_DIR}/spend.json`,
 });
 
@@ -167,7 +168,7 @@ app.get("/api/health", (c) => c.json({ ready }, ready ? 200 : 503));
 app.get("/api/status", (c) => {
   const capped = limits.capped();
   return c.json({
-    success: true, voice: voiceOn && !capped, claude: claudeOn && !capped, capped, voiceMissing: !voiceOn, claudeMissing: !claudeOn,
+    success: true, voice: voiceOn && !capped, claude: claudeOn && !capped, capped, cap: limits.cap(), voiceMissing: !voiceOn, claudeMissing: !claudeOn,
     ready,
     voiceName: `${voice.model}/${voice.speaker}`,
     // Filler sounds to fetch ahead, so one plays without a network trip while Claude thinks.
@@ -264,7 +265,8 @@ app.post(
 async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => void) {
   const capped = limits.capped();
   const notices: string[] = [];
-  if (capped) notices.push("Today's spend limit is reached, so Trishar is in text-only demo mode until midnight.");
+  const capWord = limits.cap() === "month" ? "This month's spend limit" : "Today's spend limit";
+  if (capped) notices.push(`${capWord} is reached, so Trishar is in text-only demo mode until ${limits.cap() === "month" ? "the 1st" : "midnight"}.`);
 
   let text = "";
   let timedOut = false;
@@ -273,7 +275,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   let heardMs = 0; // speech to text
   if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
     if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing. Please type instead.", "VOICE_OFF");
-    if (capped) return fail(c, 400, "Today's spend limit is reached. Please type instead.", "CAPPED");
+    if (capped) return fail(c, 400, `${capWord} is reached. Please type instead.`, "CAPPED");
     const form = await c.req.parseBody();
     const audio = form.audio;
     if (!(audio instanceof File) || audio.size === 0) return fail(c, 400, "No recording reached me. Please try again.", "BAD_AUDIO");
@@ -639,7 +641,7 @@ app.get("/api/voice-sample", async (c) => {
     return audioBody(c, await cachedTts(file, reply.text, reply.lang === "te" ? "te" : "en", v, other ? { language_code: `${reply.lang}-IN` } : {}));
   } catch (err) {
     const why = err instanceof SpeechError ? err.message : "failed";
-    if (why === "capped") return fail(c, 429, "Today's spend limit is reached.", "CAPPED");
+    if (why === "capped") return fail(c, 429, `${limits.cap() === "month" ? "This month's" : "Today's"} spend limit is reached.`, "CAPPED");
     console.error(`voice sample: ${why}`);
     return fail(c, 502, "Couldn't make this sample. Tap play again.", "TTS_FAILED");
   }
@@ -758,7 +760,7 @@ app.get("/erix/callback", async (c) => {
 app.post("/api/demo-check", async (c) => {
   c.header("cache-control", "no-store");
   if (!SID.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id.", "BAD_SESSION");
-  if (!local(c)) return fail(c, 403, "The demo check runs only on the computer that runs Trishar.", "LOCAL_ONLY");
+  if (!owner(c)) return fail(c, 403, "The demo check is only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", "LOCAL_ONLY");
   if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
   if (!ready) return fail(c, 503, "Trishar is getting ready. Try again in a few seconds.", "NOT_READY");
   const checks = await demoCheck(erix, { live: c.req.query("live") === "1", capped: limits.capped(), spend: (inr) => limits.spend(inr) });

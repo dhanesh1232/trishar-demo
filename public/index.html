@@ -1193,7 +1193,7 @@
         const s = await whenReady();
         await history; // the earlier conversation is on screen before a new message can go below it
         const banners = [];
-        if (s.capped) banners.push("Today's spend limit is reached: text-only demo mode until midnight.");
+        if (s.capped) banners.push(s.cap === "month" ? "This month's spend limit is reached: text-only demo mode until the 1st." : "Today's spend limit is reached: text-only demo mode until midnight.");
         if (s.claudeMissing) banners.push("Demo mode: ANTHROPIC_API_KEY missing, so replies use quick rules. Add it to .env.");
         if (s.voiceMissing) banners.push("Voice off: SARVAM_API_KEY missing. Type instead.");
         $("banners").replaceChildren(...banners.map((t) => el("p", "banner", t)));

@@ -249,7 +249,8 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
     sample: () => "These are sample customers. Connect ERIX to see your own leads.",
     reconnect: () => "The ERIX connection is gone. Please connect ERIX again.",
     limit: () => "Today's limit in ERIX is used up, boss. It starts again at midnight, or you can raise it in ERIX settings.",
-    window: () => "This customer has not written in the last 24 hours, so a plain WhatsApp message can't go. Tell me an approved template's name and I'll send that.",
+    // Plain text only, no templates (the founder, 13 Dec 2026): the customer has to write first.
+    window: () => "There is no 24-hour window open with this customer, so I can't send a WhatsApp now. Could you please ask them to send a message to the ERIX number? Then I will send it.",
     busy: () => "ERIX isn't answering right now. Please try again in a moment.",
     refused: () => "ERIX did not do this.",
     lost: () => "I didn't get that, boss. Please say it again.",
@@ -284,7 +285,7 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
     sample: () => "ఇవి sample customers. మీ సొంత leads కోసం ERIX connect చేయండి.",
     reconnect: () => "ERIX connection పోయింది. మళ్ళీ connect చేయండి.",
     limit: () => "ERIX లో ఈరోజు limit అయిపోయింది, boss. రాత్రి 12 తర్వాత మళ్ళీ మొదలవుతుంది, లేదా ERIX settings లో limit పెంచండి.",
-    window: () => "ఈ customer గత 24 గంటల్లో message చేయలేదు, అందుకే plain WhatsApp message వెళ్ళదు. Approved template పేరు చెప్తే అది పంపుతాను.",
+    window: () => "ఈ customer తో 24-hour window open లో లేదు, అందుకే ఇప్పుడు WhatsApp పంపలేను. వారిని ERIX number కి ఒక message పంపమని చెప్పండి. అప్పుడు నేను పంపుతాను.",
     busy: () => "ERIX ఇప్పుడు answer ఇవ్వడం లేదు. కొంచెం ఆగి మళ్ళీ try చేయండి.",
     refused: () => "ERIX ఇది చేయలేదు.",
     lost: () => "అర్థం కాలేదు, boss. మళ్ళీ చెప్పండి.",
