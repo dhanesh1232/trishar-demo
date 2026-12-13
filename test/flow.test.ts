@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { afterWake, clock, fast, neutral, rules } from "../src/core/intent.ts";
-import { istDate, respond, type Customer, type Intent, type Reminder, type Session } from "../src/core/flow.ts";
+import { istDate, respond, switchFor, type Customer, type Intent, type Reminder, type Session } from "../src/core/flow.ts";
 import { level, LEVELS } from "../src/core/guard.ts";
 import { spokenWhen } from "../src/core/mouth.ts";
 
@@ -67,6 +67,15 @@ test("fast path answers only clear phrases; the rest goes to Claude", () => {
   assert.equal(fast("yes but make it 11 instead", now), null);
   assert.equal(fast("what's the weather", now), null);
   assert.ok(neutral("ok") && neutral("Yes please") && !neutral("avunu"));
+});
+
+test("a permission that is off is named as the ERIX card names it", () => {
+  assert.equal(switchFor("erix_connect_whatsapp_send", "en"), "Send WhatsApp messages");
+  assert.equal(switchFor("erix_connect_voice_start_call", "en"), "Place phone calls");
+  assert.equal(switchFor("erix_crm_notes_add", "te"), "notes రాయడం, stages మార్చడం");
+  assert.equal(switchFor("erix_crm_contacts_move_stage", "en"), "Add notes, move stages");
+  assert.equal(switchFor("erix_crm_followups_due", "en"), "Read leads and follow-ups");
+  assert.equal(switchFor("erix", "en"), "", "an unknown tool gets the general line");
 });
 
 test("'can you hear me' is answered at once by the rules, in the owner's language", () => {

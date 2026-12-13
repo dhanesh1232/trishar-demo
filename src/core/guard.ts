@@ -6,7 +6,7 @@ import type { Did } from "./memory.ts";
 import { erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, REMINDER_TOOL, SAVED_TOOL } from "../ai/claude.ts";
 import { askClaude, negative, plainNo, plainYes, rules } from "./intent.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "../connectors/base.ts";
-import { callEndSaid, erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
+import { callEndSaid, erixSay, switchFor, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
 import { callResult, names, people, read, tells, type CallEnded } from "./mark.ts";
 import { carryOut, propose, STRIKE, type Kind, type Pending } from "./strike.ts";
 
@@ -171,7 +171,7 @@ async function permissions(app: Connector, need?: string) {
  * else ERIX's own sentence, which Claude may only translate.
  */
 async function problem(err: unknown, lang: Lang, tokens: Turn["tokens"], who = ""): Promise<Reply> {
-  if (err instanceof NotAllowed) return erixSay(lang, "notPermitted");
+  if (err instanceof NotAllowed) return erixSay(lang, "notPermitted", { what: switchFor(err.tool, lang) });
   if (err instanceof ReconnectError) return erixSay(lang, "reconnect");
   if (err instanceof AppError) return erixSay(lang, "busy");
   if (!(err instanceof Refused)) throw err;

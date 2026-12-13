@@ -7,7 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { keepTurn, record, recent, sessionId, sessionList, turnsOf, type Did } from "./core/memory.ts";
 import { claudeDown, claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
-import { afterWake, askClaude, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
+import { afterWake, askClaude, erixAction, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
 import { demoCheck } from "./app/demo-check.ts";
@@ -340,6 +340,13 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     }
     const u = t ? null : (own ?? (await understand(text, now, Boolean(s.proposal), !capped)));
     if (resets !== started) return { status: 409, body: { success: false, error: "The demo was reset. Please ask again.", code: "RESET" } };
+    // ERIX is not connected and the owner asks for what only ERIX does (a WhatsApp, a call, a note,
+    // a stage): Trishar says so and offers Connect ERIX, instead of its own help line. Nothing is sent.
+    let offerConnect = false;
+    if (u && !withErix && !timedOut && u.intent.intent === "unknown" && erixAction(text)) {
+      t = fixed(open ? "needsErix" : "laptopOnly", { via: u.via, tokens: u.tokens ?? { input: 0, output: 0 } });
+      offerConnect = open;
+    }
     const tokens = t?.tokens ?? u?.tokens;
     if (tokens) limits.spend(cost.claude(tokens.input, tokens.output));
     if (u?.notice) notices.push(u.notice);
@@ -458,6 +465,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       erix: t ? { ask: t.ask ?? null, done: t.done ?? null, callId: t.callId ?? null } : null,
       listen: t?.listen ?? null,
       connect,
+      offerConnect, // the page shows a Connect ERIX button under the reply
     };
     // Times only, for the latency of a live turn: what was said never goes to the log.
     console.log(`turn: ${voiced ? `heard in ${heardMs} ms, ` : ""}answered in ${Date.now() - from} ms (${body.via})`);

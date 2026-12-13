@@ -231,9 +231,21 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
 // `who` is a lead's name; `what` is a message, a call's goal, a note, a stage or a result;
 // `kind` is the kind of call (sales, service, ...), as ERIX is told it.
 type ErixFill = { who?: string; what?: string; kind?: string };
+
+// The switch in ERIX that a tool needs, named as the ERIX card on the page names it.
+const SWITCHES: [RegExp, en: string, te: string][] = [
+  [/^erix_connect_whatsapp_/, "Send WhatsApp messages", "WhatsApp messages పంపడం"],
+  [/^erix_connect_voice_/, "Place phone calls", "phone calls చేయడం"],
+  [/^erix_crm_(notes_add|contacts_move_stage)$/, "Add notes, move stages", "notes రాయడం, stages మార్చడం"],
+  [/^erix_crm_/, "Read leads and follow-ups", "leads, follow-ups చూడడం"],
+];
+/** "" when the tool is not one Trishar knows: the owner then hears the general line. */
+export const switchFor = (tool: string, lang: Lang) => SWITCHES.find(([re]) => re.test(tool))?.[lang === "te" ? 2 : 1] ?? "";
+
 const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
   en: {
-    notPermitted: () => "ERIX hasn't given me this permission, boss. Switch it on in ERIX settings.",
+    notPermitted: (f) => `ERIX hasn't given me this permission, boss${f.what ? `: "${f.what}"` : ""}. Switch it on in ERIX settings.`,
+    needsErix: () => "That needs ERIX, boss. Press Connect ERIX, then switch on what I may do there: leads, notes and stages, WhatsApp, calls.",
     reconnect: () => "The ERIX connection is gone. Please connect ERIX again.",
     limit: () => "Today's limit in ERIX is used up, boss. It starts again at midnight, or you can raise it in ERIX settings.",
     window: () => "This customer has not written in the last 24 hours, so a plain WhatsApp message can't go. Tell me an approved template's name and I'll send that.",
@@ -265,7 +277,8 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
     callGoing: () => `The call is still going. Ask me "call status" in a while.`,
   },
   te: {
-    notPermitted: () => "ERIX లో ఈ permission ఇవ్వలేదు, boss. ERIX settings లో on చేయండి.",
+    notPermitted: (f) => `ERIX లో ఈ permission ఇవ్వలేదు, boss${f.what ? `: "${f.what}"` : ""}. ERIX settings లో on చేయండి.`,
+    needsErix: () => "దీనికి ERIX కావాలి, boss. Connect ERIX నొక్కండి. అక్కడ నేను ఏమి చేయొచ్చో on చేయండి: leads, notes, stages, WhatsApp, calls.",
     reconnect: () => "ERIX connection పోయింది. మళ్ళీ connect చేయండి.",
     limit: () => "ERIX లో ఈరోజు limit అయిపోయింది, boss. రాత్రి 12 తర్వాత మళ్ళీ మొదలవుతుంది, లేదా ERIX settings లో limit పెంచండి.",
     window: () => "ఈ customer గత 24 గంటల్లో message చేయలేదు, అందుకే plain WhatsApp message వెళ్ళదు. Approved template పేరు చెప్తే అది పంపుతాను.",

@@ -117,6 +117,8 @@ export const needsClaude = (text: string, now: Date) => claudeOn && !fast(text, 
 // Something to do in ERIX. With a list or reminder word beside it ("Ravi ki follow-up kosam call
 // cheyyi", "… ani reminder message pampu") the phrase is still a request for ERIX, not Trishar's own list.
 const ACTION = /\b(call|whatsapp|message|msg|note|stage|pampu|pampali|pampandi|pampinchu)\b|కాల్|వాట్సా?ప్|మెసేజ్|నోట్|స్టేజ్|పంప/;
+/** A request for something only ERIX does: a WhatsApp, a call, a note, a stage. */
+export const erixAction = (text: string) => ACTION.test(norm(text));
 
 // "Can you hear me?", "Are you there?", "Hello", "Vintunnava?": the owner checks Trishar is listening.
 const HELLO =

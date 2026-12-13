@@ -77,6 +77,15 @@ test("connect by voice: the page is told to open ERIX, and only on the computer 
   assert.match(far.display, /computer లో మాత్రమే/);
   // Not connected yet: the old demo answers, with its own customers.
   assert.match((await say(s, "Which customers have pending follow-ups?")).display, /Ramesh/);
+  // Not connected yet, and asked for what only ERIX does: Trishar offers Connect ERIX and sends nothing.
+  const off = await say(s, "Ravi ki WhatsApp pampu");
+  assert.match(off.display, /దీనికి ERIX కావాలి, boss\. Connect ERIX నొక్కండి/);
+  assert.deepEqual([off.offerConnect, off.connect], [true, false], "a button for the owner to tap; nothing opens by itself");
+  assert.match((await say(s, "Call Ravi now")).display, /That needs ERIX, boss\. Press Connect ERIX, then switch on what I may do there: leads, notes and stages, WhatsApp, calls\./);
+  const offFar = await say(s, "Ravi ki WhatsApp pampu", TUNNEL);
+  assert.equal(offFar.offerConnect, false, "no Connect button through a tunnel");
+  assert.match(offFar.display, /computer లో మాత్రమే/);
+  assert.equal(erix.sent.length + toErix("erix_connect_whatsapp_send").length, 0, "nothing went to ERIX");
 
   const back = await ownerConnects(app.url, erix);
   assert.equal(back.status, 200);
@@ -218,7 +227,7 @@ test("Guard: a tool ERIX does not list is never run, and the owner hears which s
   // The model was not given the tool; it reports that, or tries the name anyway.
   fake.script = [{ tool: "permission_missing", args: { tool: "erix_connect_whatsapp_send" } }];
   const told = await say(s, "Ravi ki Saturday visit gurinchi WhatsApp message pampali");
-  assert.match(told.display, /ERIX లో ఈ permission ఇవ్వలేదు, boss\. ERIX settings లో on చేయండి\./);
+  assert.match(told.display, /ERIX లో ఈ permission ఇవ్వలేదు, boss: "WhatsApp messages పంపడం"\. ERIX settings లో on చేయండి\./, "the switch is named");
   assert.ok(!fake.asked[0].tools.includes("erix_connect_whatsapp_send"), "the model is offered only what ERIX lists");
   const tried = await readBack(s);
   assert.match(tried.display, NOT_ALLOWED);
