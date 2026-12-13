@@ -720,7 +720,7 @@
         heard(r);
         show(wait, r);
         if (r.notice) bubble("note", r.notice);
-        if (r.saved || r.undone || r.removed) loadReminders(r.saved);
+        if (r.saved || r.undone || r.removed || r.moved) loadReminders(r.saved);
         if (r.erix?.done) loadErix(); // today's use changed
         if (!$("erix").hidden) loadActivity();
         if (r.erix?.callId) watchCall();
@@ -895,7 +895,7 @@
       erix_connect_voice_get_call: "Call result", connect: "ERIX connected", disconnect: "ERIX disconnected", erix: "ERIX",
       reminder: "Reminder",
     };
-    const RESULTS = { read: "Read", question: "Asked you for the words", asked: "Asked you", done: "Done", cancelled: "Cancelled", removed: "Removed", undone: "Undone", not_permitted: "Not permitted", refused: "ERIX said no", failed: "Failed" };
+    const RESULTS = { read: "Read", question: "Asked you for the words", asked: "Asked you", done: "Done", cancelled: "Cancelled", removed: "Removed", moved: "Moved", undone: "Undone", not_permitted: "Not permitted", refused: "ERIX said no", failed: "Failed" };
     async function loadActivity() {
       let a;
       try {

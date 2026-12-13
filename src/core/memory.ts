@@ -8,7 +8,7 @@ import { dirname } from "node:path";
 export type Did = {
   tool: string; // an ERIX tool, "connect" / "disconnect", or "reminder" (Trishar's own)
   // "question": Trishar asked the owner why to call or what to say, and proposed nothing yet.
-  result: "read" | "question" | "asked" | "done" | "cancelled" | "removed" | "undone" | "not_permitted" | "refused" | "failed";
+  result: "read" | "question" | "asked" | "done" | "cancelled" | "removed" | "moved" | "undone" | "not_permitted" | "refused" | "failed";
   answer?: "yes" | "no" | "timeout"; // what the owner said to a read-back
   auto?: true; // done at once, as Guard's table allows, with no yes asked
   who?: string; // the lead

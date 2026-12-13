@@ -28,7 +28,7 @@ const SYSTEM = `You read one message from a small shop owner in Andhra Pradesh o
 Pick one intent:
 - list_pending: asks which customers have pending follow-ups. Put which ones in range: today (due today), tomorrow (due tomorrow, e.g. "repati follow-ups"), overdue (past due, late), week (due this week), or all when no day is said. For every other intent, range is all.
 - set_reminder: asks to set a reminder or follow-up for those customers ("them", "valla ki"). Put the day in date (YYYY-MM-DD, India time) and the clock time in time (HH:MM, 24-hour) when said, else null.
-- reminders: asks about reminders Trishar has already saved: show them, check whether one exists, how many, or remove one ("show tomorrow's reminders", "Ravi reminder undaa?", "remove Ravi's reminder"). Put the day asked about in date when said. Never set_reminder for these.
+- reminders: asks about reminders Trishar has already saved: show them, check whether one exists, how many, remove one, or move (reschedule) one ("show tomorrow's reminders", "Ravi reminder undaa?", "remove Ravi's reminder", "move Ravi's reminder to 4 pm"). Put the day asked about in date when said. Never set_reminder for these.
 - confirm: agrees to the action just read back (yes, ok, avunu, sare, haan, pettu, save it), in any language. Use it only when a reminder is waiting for confirmation, and only when the whole message agrees: a message that names another person, day or time, or asks for anything else, is unknown.
 - cancel: declines (no, vaddu, cancel, don't, wait), in any language.
 - undo: takes back what Trishar just saved ("undo", "venakki teesuko", "wapas lo", "undo pannu"), in any language. Use it only when the whole message asks for that.
@@ -133,12 +133,15 @@ const REMINDER: Anthropic.Tool = {
 export const SAVED_TOOL = "trishar_saved_reminders";
 const SAVED: Anthropic.Tool = {
   name: SAVED_TOOL,
-  description: "Answer any question about reminders Trishar has already saved: show them, check whether one exists for a lead, how many, or a request to remove one. Trishar reads them and answers.",
+  description:
+    "Answer any question about reminders Trishar has already saved: show them, check whether one exists for a lead, how many, or a request to remove one or move (reschedule) one. Trishar reads them and answers.",
   input_schema: {
     type: "object",
     properties: {
-      date: { type: ["string", "null"], description: "The day asked about, YYYY-MM-DD in India time; null when no day was said" },
+      date: { type: ["string", "null"], description: "The day asked about (for a move: the reminder's current day), YYYY-MM-DD in India time; null when no day was said" },
       remove: { type: "boolean", description: "true when the owner asked to remove or delete a reminder" },
+      to_date: { type: ["string", "null"], description: "For a move only: the new day, YYYY-MM-DD in India time; null to keep the day" },
+      to_time: { type: ["string", "null"], description: "For a move only: the new time, HH:MM 24-hour; null to keep the time" },
     },
     required: ["date", "remove"],
   },

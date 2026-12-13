@@ -145,6 +145,7 @@ type Level = { decision: "ALLOW" | "ASK_APPROVAL"; undo: boolean; why: string };
 export const LEVELS: Readonly<Record<string, Level>> = {
   reminder: { decision: "ALLOW", undo: true, why: "Trishar's own record; undo removes it" },
   reminder_remove: { decision: "ALLOW", undo: true, why: "Trishar's own record; undo puts it back" },
+  reminder_update: { decision: "ALLOW", undo: true, why: "Trishar's own record; undo puts the old time back" },
   note: { decision: "ASK_APPROVAL", undo: false, why: "a change in ERIX, which cannot delete a note" },
   stage: { decision: "ASK_APPROVAL", undo: false, why: "a change in ERIX" },
   whatsapp: { decision: "ASK_APPROVAL", undo: false, why: "the customer reads it" },
@@ -301,8 +302,12 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
       for (const call of move.calls) {
         // A question about saved reminders: Trishar's code reads them and answers, never the model.
         if (call.name === SAVED_TOOL) {
-          const date = typeof call.args.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(call.args.date) ? call.args.date : null;
-          return turn({ display: "", speech: "" }, { via: "claude", intent: { intent: "reminders", date, time: null, lang, range: "all", remove: call.args.remove === true } });
+          const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+          const hm = (v: unknown) => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
+          const to = { date: day(call.args.to_date), time: hm(call.args.to_time) };
+          const remove = call.args.remove === true;
+          const intent: Intent = { intent: "reminders", date: day(call.args.date), time: null, lang, range: "all", remove, ...(!remove && (to.date || to.time) ? { to } : {}) };
+          return turn({ display: "", speech: "" }, { via: "claude", intent });
         }
         if (call.name === REMINDER_TOOL) {
           const { date, time } = call.args;

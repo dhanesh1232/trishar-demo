@@ -230,6 +230,48 @@ test("remove by voice: the named person's reminders for that day go at once, the
   assert.equal(kept.length, 4);
 });
 
+test("move by voice: the named person's reminder gets the new time at once, both times are said, and undo puts the old time back", () => {
+  assert.deepEqual(rules("Move Ravi's reminder to 4 pm", now).to, { date: null, time: "16:00" });
+  const both = rules("Reschedule Ravi from tomorrow 10 am to day after tomorrow 11 am", now);
+  assert.deepEqual([both.intent, both.date, both.time, both.to], ["reminders", "2026-11-29", "10:00", { date: "2026-11-30", time: "11:00" }]);
+  assert.deepEqual(fast("Ravi reminder ni repu 4 ki maarchu", now)?.to, { date: "2026-11-29", time: "16:00" }, "Telugu, no 'to': the whole sentence is the new time");
+  assert.equal(rules("Set reminder for Ravi tomorrow at 10 am", now).intent, "set_reminder");
+  assert.notEqual(rules("Move Asha to the won stage", now).intent, "reminders", "an ERIX stage move is not a reminder");
+
+  const tomorrow10 = "2026-11-29T04:30:00.000Z";
+  let kept: Reminder[] = [
+    { id: "a", customerId: "c09", customerName: "Ravi", at: tomorrow10, createdAt: "" },
+    { id: "b", customerId: "c01", customerName: "Ramesh", at: tomorrow10, createdAt: "" },
+  ];
+  const s: Session = {};
+  const put = (rows: Reminder[]) => {
+    const before = kept.filter((r) => rows.some((x) => x.id === r.id));
+    kept = kept.map((r) => rows.find((x) => x.id === r.id) ?? r);
+    return before;
+  };
+  const turn = (said: string) =>
+    respond(fast(said, now) ?? rules(said, now), s, now, customers, (r) => kept.push(...r), { rng: () => 0, atOnce: true, saved: [...kept], said, move: put, restore: put }).display;
+  const at = (id: string) => kept.find((r) => r.id === id)!.at;
+
+  assert.match(turn("Move Ravi's reminder to 4 pm"), /^Moved the reminder for Ravi from tomorrow .+10:00 am to tomorrow .+4:00 pm\. Say undo to put it back\./);
+  assert.equal(at("a"), "2026-11-29T10:30:00.000Z");
+  assert.equal(at("b"), tomorrow10, "Ramesh's stays");
+  assert.match(turn("undo"), /old time is back for Ravi/);
+  assert.equal(at("a"), tomorrow10);
+
+  assert.match(turn("move the reminder to 4 pm"), /^Nothing was changed\. Tell me whose/, "no name: nothing moves");
+  assert.match(turn("move Ravi's reminder"), /^Nothing was changed\. To what day or time/);
+  assert.match(turn("Move Ravi's reminder to today 9 am"), /already gone/);
+  assert.equal(at("a"), tomorrow10);
+
+  // A new reminder for Ravi at another time: asks to move the one he has, never a second one silently.
+  assert.match(turn("Set reminder for Ravi tomorrow at 5 pm"), /^Ravi already has a reminder tomorrow .+10:00 am\. Shall I move it to tomorrow .+5:00 pm\?/);
+  assert.equal(kept.length, 2, "nothing new saved yet");
+  assert.match(turn("yes"), /^Moved the reminder for Ravi/);
+  assert.equal(at("a"), "2026-11-29T11:30:00.000Z");
+  assert.equal(kept.length, 2);
+});
+
 test("undo: only the last save, once, within five minutes; only a whole phrase, in any of its forms", () => {
   for (const said of [
     "undo", "Undo cheyyi", "undo karo", "undo pannu", "venakki teesuko", "వెనక్కి తీసుకో", "wapas lo", "वापस लो", "take it back",

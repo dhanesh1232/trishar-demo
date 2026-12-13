@@ -17,7 +17,9 @@ export async function askClaude(text: string, now: Date, awaitingConfirm: boolea
   if (!claudeOn) return { intent: rules(text, now), via: "rules", notice: "Claude is off." };
   const read = await readIntent(text, now, awaitingConfirm);
   if (!read) return { intent: rules(text, now), via: "rules" };
-  const intent: Intent = read.intent.intent === "reminders" ? { ...read.intent, remove: REMOVE_WORD.test(norm(text)) } : read.intent;
+  const move = moving(norm(text), now);
+  const intent: Intent =
+    read.intent.intent !== "reminders" ? read.intent : move ? { ...read.intent, ...move, remove: false } : { ...read.intent, remove: REMOVE_WORD.test(norm(text)) };
   return { intent, via: "claude", tokens: read.tokens };
 }
 
@@ -78,6 +80,24 @@ const ASK_SAVED =
   /\b(show|list|see|check|which|what|any|how many|saved|is there|are there|do i have|do we have|chupinchu|choopinchu|chupinchandi|enni|unnaya|unnayi|undaa?|undi|dikhao|kitne|remove|delete|teeseyyi|teesey|teesei|teeseyandi|hatao|hata do)\b|చూపించు|చూపించండి|ఉన్నాయా|ఉందా|ఎన్ని|తీసేయ్|తీసేయి|తీసేయండి|दिखाओ|हटाओ|कितने/;
 const REMOVE_WORD = /\b(remove|delete|teeseyyi|teesey|teesei|teeseyandi|hatao|hata do)\b|తీసేయ్|తీసేయి|తీసేయండి|हटाओ/;
 const SET_WORD = /\b(set|pettu|pettandi|petti|pettali|add|create|remind me)\b|పెట్టు|పెట్టండి/;
+// Moving a saved reminder: "move Ravi's reminder to 4 pm", "reschedule Ravi to tomorrow 11 am", "Ravi reminder ni 4 ki maarchu".
+const MOVE_WORD = /\b(reschedul\w*|move|shift|change|postpone|prepone|update|maarchu|marchu|maarchandi|marchandi)\b|మార్చు|మార్చండి/;
+
+const dayIn = (s: string) =>
+  /day after|ellundi|ఎల్లుండి/.test(s) ? 2 : /tomorrow|repu|repati|రేపు|రేపటి/.test(s) ? 1 : /today|eeroju|ivala|ఈ ?రోజు|ఇవాళ/.test(s) ? 0 : null;
+
+/** A move of saved reminders: which ones (the day and time before the last "to") and where to (after it;
+ * the whole sentence when there is no "to", as in Telugu). Null when nothing is being moved. */
+function moving(s: string, now: Date): Pick<Intent, "date" | "time" | "to"> | null {
+  if (!MOVE_WORD.test(s) || REMOVE_WORD.test(s)) return null;
+  const cut = s.lastIndexOf(" to ");
+  const [before, after] = cut < 0 ? ["", s] : [s.slice(0, cut), s.slice(cut + 4)];
+  const day = (x: string) => {
+    const d = dayIn(x);
+    return d === null ? null : istDate(now, d);
+  };
+  return { date: day(before), time: before ? clock(before) : null, to: { date: day(after), time: clock(after) } };
+}
 
 // Hands-free: speech reaches the brain only when it starts with the wake word, written the ways
 // speech-to-text writes it ("Trishar", "Hey Trisha, …", "త్రిషా", "त्रिशा"). "Trishala" and a name
@@ -123,16 +143,11 @@ export function rules(text: string, now: Date): Intent {
     /\b(ki|ku|ni|lo|tho|oka|gurinchi|kosam|kavali|emiti|enti|pampu|pampali|pampandi|pampinchu|pampaku|pampoddu|cheyyali|cheyyandi|chesi|marchu|marchali|matladali)\b/.test(s)
       ? "te"
       : "en";
-  const day = /day after|ellundi|ఎల్లుండి/.test(s)
-    ? 2
-    : /tomorrow|repu|repati|రేపు|రేపటి/.test(s)
-      ? 1
-      : /today|eeroju|ivala|ఈ ?రోజు|ఇవాళ/.test(s)
-        ? 0
-        : null;
+  const day = dayIn(s);
+  const move = (REMIND.test(s) && !SET_WORD.test(s)) || /reschedul/.test(s) ? moving(s, now) : null;
   const intent: Intent["intent"] = undoPhrase(s)
     ? "undo"
-    : REMIND.test(s) && ASK_SAVED.test(s) && !SET_WORD.test(s)
+    : move || (REMIND.test(s) && ASK_SAVED.test(s) && !SET_WORD.test(s))
     ? "reminders"
     : REMIND.test(s)
     ? "set_reminder"
@@ -156,6 +171,7 @@ export function rules(text: string, now: Date): Intent {
           ? "today"
           : "all";
   const date = day === null ? null : istDate(now, day);
+  if (intent === "reminders" && move) return { intent, ...move, lang, range, remove: false };
   if (intent === "reminders") return { intent, date, time: null, lang, range, remove: REMOVE_WORD.test(s) };
   return { intent, date, time: clock(s), lang, range };
 }

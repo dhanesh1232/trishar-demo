@@ -210,6 +210,23 @@ test("side panel and cards: pending shows only a phone's last 4 digits; a saved 
   assert.equal(JSON.parse(done).savedCount, 5);
 });
 
+test("move by voice: the saved reminder gets its new time on disk, and undo puts the old time back", async () => {
+  reset();
+  const s = sid();
+  const ravi = async () =>
+    ((await (await fetch(`${app.url}/api/reminders`)).json()).reminders as { customerName: string; at: string }[]).filter((r) => r.customerName === "Ravi").map((r) => r.at);
+  await final(await say(app.url, s, "Set reminder for Ravi tomorrow at 8 am"));
+  const was = await ravi();
+  assert.equal(was.length, 1);
+  const moved = await final(await say(app.url, s, "Move Ravi's reminder for tomorrow to 6 pm"));
+  assert.equal(moved.moved, 1);
+  assert.match(moved.display, /^Moved the reminder for Ravi/);
+  assert.notDeepEqual(await ravi(), was);
+  const back = await final(await say(app.url, s, "undo"));
+  assert.equal(back.undone, true);
+  assert.deepEqual(await ravi(), was, "the old time is back on disk");
+});
+
 test("double tap: a second turn for the same session while one is running is refused", async () => {
   reset();
   fake.mode.claude = "hang";

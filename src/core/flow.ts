@@ -13,6 +13,7 @@ export type Intent = {
   lang: Lang;
   range?: Range; // which follow-ups list_pending means; "all" when no day was said
   remove?: boolean; // reminders: the owner asked to remove one
+  to?: { date: string | null; time: string | null }; // reminders: move them to this day and/or time; date and time above pick which
 };
 export type Customer = { id: string; name: string; name_te: string; phone: string; followUp: boolean; dueInDays?: number };
 export type Reminder = {
@@ -23,11 +24,12 @@ export type Reminder = {
   createdAt: string;
 };
 export type Session = {
-  proposal?: { customers: Customer[]; at: string };
+  proposal?: { customers: Customer[]; at: string; move?: Reminder }; // `move`: the yes moves this saved reminder to `at`
   listed?: string[]; // ids in the last list: who "them" means
   last?: Record<string, number>; // wording used last time, per reply
-  // The last save or removal, until undone or UNDO_MS passes. `back` holds the removed rows, which undo puts back.
-  undo?: { ids: string[]; customers: Customer[]; at: number; back?: Reminder[] };
+  // The last save, removal or move, until undone or UNDO_MS passes. `back` holds the rows as they were
+  // before a removal or move, which undo puts back; `moved` says it was a move.
+  undo?: { ids: string[]; customers: Customer[]; at: number; back?: Reminder[]; moved?: true };
 };
 /** `display` goes on the screen; `speech` goes to the voice. */
 export type Reply = { display: string; speech: string };
@@ -71,6 +73,7 @@ type Fill = {
   count: string; // "5"
   when: string; // "రేపు (29 నవం, ఆది) ఉదయం 10:00 కి" on screen, "రేపు ఉదయం 10 గంటలకు" spoken
   scope: string; // "due tomorrow" / "రేపు", for a filtered list
+  from?: string; // a moved reminder's old day and time
 };
 type Wording = (f: Fill) => string;
 
@@ -108,6 +111,14 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
     ],
     alreadySaved: [(f) => `${f.names} already ${f.n === 1 ? "has" : "have"} a reminder ${f.when}. Nothing new was saved.`],
     whoUnknown: [(f) => `I couldn't find ${f.names} in your customers, so nothing was saved. Please say the name again.`],
+    askMove: [(f) => `${f.names} already has a reminder ${f.from}. Shall I move it to ${f.when}?`],
+    moved: [
+      (f) => `Moved ${f.n === 1 ? "the reminder" : `${f.count} reminders`} for ${f.names} from ${f.from} to ${f.when}. Say undo to put ${f.n === 1 ? "it" : "them"} back.`,
+    ],
+    moveWho: [() => "Nothing was changed. Tell me whose reminder to move, for example: move Ravi's reminder to 4 pm."],
+    moveWhen: [() => "Nothing was changed. To what day or time should I move it? You can say, to tomorrow at four."],
+    movedBack: [(f) => `Okay, the old time is back for ${f.names}.`],
+    moveLater: [() => "I can't move a reminder yet, so nothing was changed."],
     undone: [
       (f) => `Okay, taken back. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} removed.`,
       (f) => `Taken back. No reminder for ${f.names}.`,
@@ -171,6 +182,14 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
     ],
     alreadySaved: [(f) => `${f.names} కి ${f.when} reminder ఇప్పటికే ఉంది. కొత్తది ఏదీ save చేయలేదు.`],
     whoUnknown: [(f) => `${f.names} మీ customers లో కనిపించలేదు, అందుకే ఏదీ save చేయలేదు. పేరు మళ్ళీ చెప్పండి.`],
+    askMove: [(f) => `${f.names} కి ఇప్పటికే ${f.from} reminder ఉంది. దాన్ని ${f.when} మార్చనా?`],
+    moved: [
+      (f) => `${f.names} ${f.n === 1 ? "reminder" : `${f.count} reminders`} మార్చాను: ${f.from} నుంచి, ఇప్పుడు ${f.when}. పాత time కావాలంటే undo అనండి.`,
+    ],
+    moveWho: [() => "ఏదీ మార్చలేదు. ఎవరి reminder మార్చాలో చెప్పండి. ఉదాహరణకి: రవి reminder ని 4 కి మార్చు."],
+    moveWhen: [() => "ఏదీ మార్చలేదు. ఏ రోజు, ఏ time కి మార్చాలి? ఉదాహరణకి: రేపు 4 కి."],
+    movedBack: [(f) => `సరే, ${f.names} reminder మళ్ళీ పాత time కి వచ్చింది.`],
+    moveLater: [() => "ఇప్పుడు reminder మార్చలేను, అందుకే ఏదీ మార్చలేదు."],
     undone: [(f) => `సరే, వెనక్కి తీసుకున్నాను. ${f.count} reminders తీసేశాను.`, (f) => `వెనక్కి తీసుకున్నాను. ${f.names} కి reminder లేదు.`],
     nothingToUndo: [() => "ఇప్పుడు వెనక్కి తీసుకోవడానికి ఏమీ లేదు.", () => "Undo చేయడానికి ఏమీ లేదు."],
     savedFound: [
@@ -376,7 +395,9 @@ export const nameSaid = (said: string): string[] =>
 // `saved` is the saved reminders as just read (undefined when they could not be read), and `said`
 // the owner's words, to find whom a question about them names. `drop` removes saved reminders by
 // id and returns the rows removed (given only when Guard's table lets a removal run at once);
-// `restore` saves removed rows again, for undo.
+// `restore` puts rows back as they were (removed ones saved again, moved ones at their old time), for
+// undo. `move` saves the same rows at a new time and returns them as they were before (given only when
+// Guard's table lets a move run).
 type Options = {
   rng?: () => number;
   remove?: (ids: string[]) => void;
@@ -385,6 +406,7 @@ type Options = {
   said?: string;
   drop?: (ids: string[]) => Reminder[];
   restore?: (rows: Reminder[]) => void;
+  move?: (rows: Reminder[]) => Reminder[];
 };
 
 // `save` and `remove` must throw on failure: then the proposal or the undo stays and no "Done" is said.
@@ -394,7 +416,7 @@ export function respond(
   now: Date,
   customers: Customer[],
   save: (reminders: Reminder[]) => void,
-  { rng = Math.random, remove, atOnce = false, saved, said = "", drop, restore }: Options = {},
+  { rng = Math.random, remove, atOnce = false, saved, said = "", drop, restore, move }: Options = {},
 ): Reply {
   const lang = it.lang;
   // Never the same wording twice in a row for the same reply.
@@ -416,6 +438,17 @@ export function respond(
       speech: w({ ...fill, when: at ? spokenWhen(at, now, lang) : "" }),
     };
   };
+  // A move says the old and the new day and time; several reminders can share one.
+  const sayMove = (key: string, chosen: Customer[], from: Date[], to: Date[]): Reply => {
+    const w = pick(key);
+    const whens = (ds: Date[], f: typeof shownWhen) => [...new Set(ds.map((d) => f(d, now, lang)))].join(lang === "te" ? ", " : " and ");
+    const n = from.length;
+    const fill = { names: join(chosen.map((c) => (lang === "te" ? c.name_te : c.name))), n, who: String(n), count: String(n), scope: "" };
+    return {
+      display: w({ ...fill, from: whens(from, shownWhen), when: whens(to, shownWhen) + (lang === "te" ? " కి" : "") }),
+      speech: w({ ...fill, from: whens(from, spokenWhen), when: whens(to, spokenWhen) }),
+    };
+  };
   const due = customers.filter((c) => c.followUp);
   // One save for both paths; it is what "undo" takes back.
   const saveNow = (chosen: Customer[], at: string, key: string): Reply => {
@@ -430,6 +463,13 @@ export function respond(
   const words = new Set(said.toLowerCase().normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean));
   const heard = (name: string) => name.toLowerCase().split(/\s+/).some((w) => w.length >= 3 && words.has(w));
   const meant = customers.filter((c) => heard(c.name) || (c.name_te !== c.name && c.name_te.length > 1 && said.normalize("NFC").includes(c.name_te)));
+  // Whom saved reminders are for, as customers (a lead from ERIX keeps its saved name).
+  const peopleOf = (rows: Reminder[]): Customer[] =>
+    [...new Map(rows.map((r) => [r.customerId, r])).values()].map((r) => {
+      const c = customers.find((x) => x.id === r.customerId);
+      return { id: r.customerId, name: r.customerName, name_te: c?.name_te ?? r.customerName, phone: "", followUp: false };
+    });
+  const clockOf = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 
   switch (it.intent) {
     case "list_pending": {
@@ -456,6 +496,12 @@ export function respond(
       const iso = at.toISOString();
       const fresh = targets.filter((c) => !saved?.some((r) => r.customerId === c.id && r.at === iso));
       if (!fresh.length) return say("alreadySaved", targets, at);
+      // One named person with one upcoming reminder at another time: ask to move it, never add a second one silently.
+      const upcoming = meant.length === 1 ? (saved ?? []).filter((r) => r.customerId === meant[0].id && new Date(r.at) > now) : [];
+      if (upcoming.length === 1 && move) {
+        s.proposal = { customers: meant, at: iso, move: upcoming[0] };
+        return sayMove("askMove", meant, [new Date(upcoming[0].at)], [at]);
+      }
       // The reply names who and when, because nothing was read back before the save.
       if (atOnce) return saveNow(fresh, iso, "savedNow");
       s.proposal = { customers: fresh, at: iso };
@@ -464,10 +510,17 @@ export function respond(
 
     case "confirm": {
       if (!s.proposal) return say("nothing");
-      const { customers: chosen, at } = s.proposal;
+      const { customers: chosen, at, move: was } = s.proposal;
       if (new Date(at) <= now) {
         delete s.proposal;
         return say("past");
+      }
+      if (was && move) {
+        const before = move([{ ...was, at }]);
+        delete s.proposal;
+        // Gone from the list meanwhile, the move saved it again: then undo removes it.
+        s.undo = before.length ? { ids: [], customers: [], at: now.getTime(), back: before, moved: true } : { ids: [was.id], customers: chosen, at: now.getTime() };
+        return sayMove("moved", chosen, [new Date(was.at)], [new Date(at)]);
       }
       return saveNow(chosen, at, "done");
     }
@@ -479,14 +532,10 @@ export function respond(
         return say("nothingToUndo");
       }
       if (last.back) {
-        // Undo of a removal: the same rows are saved again.
+        // Undo of a removal or a move: the rows are put back as they were.
         restore!(last.back);
         delete s.undo;
-        const people = [...new Map(last.back.map((r) => [r.customerId, r])).values()].map((r) => {
-          const c = customers.find((x) => x.id === r.customerId);
-          return { id: r.customerId, name: r.customerName, name_te: c?.name_te ?? r.customerName, phone: "", followUp: false };
-        });
-        return say("restored", people);
+        return say(last.moved ? "movedBack" : "restored", peopleOf(last.back));
       }
       remove!(last.ids);
       delete s.undo;
@@ -500,6 +549,7 @@ export function respond(
       const anyone = meant.length > 0 || named.length > 0;
       const rows = (anyone ? named : saved)
         .filter((r) => !it.date || istDate(new Date(r.at)) === it.date)
+        .filter((r) => !it.time || clockOf(new Date(r.at)) === it.time)
         .sort((a, b) => a.at.localeCompare(b.at));
       const nameOf = (r: Reminder) => (lang === "te" ? (customers.find((c) => c.id === r.customerId)?.name_te ?? r.customerName) : r.customerName);
       const day = !it.date ? "" : it.date === istDate(now) ? (lang === "te" ? "ఈరోజు" : "today") : it.date === istDate(now, 1) ? (lang === "te" ? "రేపు" : "tomorrow") : lang === "te" ? "ఆ రోజు" : "on that day";
@@ -528,6 +578,21 @@ export function respond(
         }
         const w = pick("savedFound");
         reply = { display: w({ ...fill, when: lines(shownWhen) }), speech: w({ ...fill, when: lines(spokenWhen) }) };
+      }
+      if (it.to) {
+        // A move names someone, and changes only that person's reminders.
+        if (!anyone) return say("moveWho");
+        if (!rows.length) return reply; // the checked "none"
+        const to = it.to;
+        if (!to.date && !to.time) return say("moveWhen");
+        if (!move) return say("moveLater");
+        const next = rows.map((r) => ({ r, at: istInstant(to.date ?? istDate(new Date(r.at)), to.time ?? clockOf(new Date(r.at))) }));
+        if (next.some(({ at }) => !at || at <= now)) return say("past");
+        const moved = next.map(({ r, at }) => ({ ...r, at: at!.toISOString() }));
+        if (moved.every((m, i) => m.at === rows[i].at)) return say("alreadySaved", peopleOf(rows), new Date(rows[0].at));
+        const before = move(moved);
+        s.undo = { ids: [], customers: [], at: now.getTime(), back: before, moved: true };
+        return sayMove("moved", peopleOf(rows), rows.map((r) => new Date(r.at)), moved.map((m) => new Date(m.at)));
       }
       if (!it.remove) return reply;
       // Named and nothing matched: the checked "none" already says nothing is there to remove.

@@ -65,6 +65,21 @@ function saveReminders(add: Reminder[]): void {
 
 // Undo: the same safe write, then a fresh read, so "taken back" is said only once they are gone.
 // Returns what was removed, for the owner's record.
+// A move, or undo of a move or removal: rows are written over their own id in place (a row that is
+// gone is added back), then a fresh read must find each one exactly as written. Returns the rows as
+// they were before.
+function putReminders(rows: Reminder[]): Reminder[] {
+  mkdirSync(STORE_DIR, { recursive: true });
+  const all = loadReminders();
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const had = new Set(all.map((r) => r.id));
+  writeFileSync(`${STORE}.tmp`, JSON.stringify([...all.map((r) => byId.get(r.id) ?? r), ...rows.filter((r) => !had.has(r.id))], null, 2));
+  renameSync(`${STORE}.tmp`, STORE);
+  const kept = new Map(loadReminders().map((r) => [r.id, r.at]));
+  if (!rows.every((r) => kept.get(r.id) === r.at)) throw new Error("put: reminders not as written");
+  return all.filter((r) => byId.has(r.id));
+}
+
 function removeReminders(ids: string[]): Reminder[] {
   mkdirSync(STORE_DIR, { recursive: true });
   const all = loadReminders();
@@ -330,6 +345,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     let saved = 0;
     let undone = 0;
     let removed = 0;
+    let moved = 0;
     let reply: Reply;
     let said = lang; // the language the reply is spoken in
     if (t) {
@@ -375,13 +391,27 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
                   return gone;
                 }
               : undefined,
+          // Moving a saved reminder runs at once only while Guard's table allows it (undo puts the old time back).
+          move:
+            level("reminder_update") === "ALLOW"
+              ? (rows) => {
+                  const before = putReminders(rows);
+                  moved = rows.length;
+                  note({ tool: "reminder", result: "moved", who: names(rows), ...(u!.intent.intent === "confirm" ? { answer: "yes" as const } : { auto: true as const }) });
+                  return before;
+                }
+              : undefined,
           restore: (rows) => {
-            saveReminders(rows);
+            putReminders(rows);
             undone = rows.length;
             note({ tool: "reminder", result: "undone", who: names(rows) });
           },
         });
       } catch {
+        if (u!.intent.intent === "reminders" && u!.intent.to) {
+          console.error("move: failed");
+          return { status: 500, body: { success: false, error: "I couldn't move the reminders, so they keep their old time. Please ask again.", code: "MOVE_FAILED" } };
+        }
         if (u!.intent.intent === "reminders") {
           console.error("remove: failed");
           return { status: 500, body: { success: false, error: "I couldn't remove the reminders, so they are still saved. Please ask again.", code: "REMOVE_FAILED" } };
@@ -418,6 +448,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       savedCount: saved,
       undone: undone > 0,
       removed,
+      moved,
       via: t?.via ?? u!.via,
       notice: notices.join(" ") || null,
       // ERIX: what was read back or done (for its card), and what the page does next.
