@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { keepTurn, record, recent, sessionId, sessionList, turnsOf, type Did } from "./core/memory.ts";
-import { claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
+import { claudeDown, claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
 import { afterWake, askClaude, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
@@ -312,7 +312,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     let own: Understood | null = null;
     // Connected already, with Claude to answer: "which workspace is connected?" is a question
     // for ERIX, not a request to sign in again.
-    const asksErix = open && erix.status() === "connected" && claudeOn && !capped;
+    const asksErix = open && erix.status() === "connected" && claudeOn && !claudeDown() && !capped;
     if (!timedOut && wantsConnect(text, [erix.name, ...erix.heardAs]) && !asksErix) {
       connect = open && erix.status() !== "connected";
       t = fixed(!open ? "laptopOnly" : connect ? "connecting" : "connected");
@@ -325,9 +325,9 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         // A bare yes, no or ok with nothing of Trishar's own waiting answers the conversation:
         // Claude reads it there, with what was said before. It can confirm nothing.
         const ownQuick = quick && quick.intent !== "confirm" && quick.intent !== "cancel";
-        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || ownQuick || capped || !claudeOn);
+        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || ownQuick || capped || !claudeOn || claudeDown());
         if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped, note);
-        if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
+        if (t?.intent) own = { intent: t.intent, via: t.via ?? "claude", tokens: t.tokens };
         if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
           people = await erixPeople(erix, (s.erix ??= {}), now);
           note({ tool: "erix_crm_followups_due", result: "read" });
@@ -343,6 +343,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     const tokens = t?.tokens ?? u?.tokens;
     if (tokens) limits.spend(cost.claude(tokens.input, tokens.output));
     if (u?.notice) notices.push(u.notice);
+    if (claudeOn && claudeDown()) notices.push("Claude isn't answering right now, so Trishar is using its quick rules.");
 
     let saved = 0;
     let undone = 0;

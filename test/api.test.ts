@@ -275,6 +275,27 @@ test("slow line: the mic opening warms the line to Sarvam, and a stuck voice sta
   reset();
 });
 
+test("Claude down: the turn still answers from Trishar's rules, and for a minute Claude is not even tried", async () => {
+  const down = await startApp(fake.url, { CLAUDE_DOWN_MS: "60000" });
+  try {
+    fake.mode.claude = "500";
+    const s = sid();
+    const long = "could you please tell me which of my customers still have pending follow-ups today"; // too long for the quick path
+    const first = await final(await say(down.url, s, long));
+    assert.equal(first.via, "rules");
+    assert.match(first.display, /due today/i);
+    const calls = fake.calls.claude;
+    const second = await timed(say(down.url, s, long).then(final));
+    assert.equal(fake.calls.claude, calls, "Claude is not tried again within the minute");
+    assert.equal(second.value.via, "rules");
+    assert.match(second.value.notice ?? "", /Claude isn't answering/);
+    assert.ok(second.ms < 1500, `took ${second.ms} ms`);
+  } finally {
+    reset();
+    await down.stop();
+  }
+});
+
 test("double tap: a second turn for the same session while one is running is refused", async () => {
   reset();
   fake.mode.claude = "hang";

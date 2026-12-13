@@ -720,6 +720,10 @@ test("ERIX rate limit, and Claude down: the owner still hears a plain line and s
   erix.refuse = {};
   const lost = await say(s, "Asha gurinchi konchem cheppu");
   assert.match(lost.display, /అర్థం కాలేదు, boss/);
+  // Claude down and a request the rules know, too long for the quick path: Trishar's own flow answers it.
+  const ruled = await say(s, "Could you please tell me which of my customers have pending follow-ups in ERIX right now");
+  assert.match(ruled.display, /Ravi Kumar/, "never 'didn't understand' for a request the rules know");
+  assert.equal(ruled.via, "rules");
   assert.equal(erix.sent.length, 0);
 });
 

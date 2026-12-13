@@ -41,9 +41,20 @@ lang is "te" if the message has any Telugu words (script or romanised), else "en
 export const claudeOn = Boolean(process.env.ANTHROPIC_API_KEY);
 const client = claudeOn ? new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 1 }) : null;
 
+// Claude just failed (unreachable, timed out, overloaded, or a server error): for a minute every turn goes
+// straight to Trishar's own rules, with no wait. Then Claude is tried again.
+const DOWN_MS = Number(process.env.CLAUDE_DOWN_MS ?? 60_000);
+let downUntil = 0;
+export const claudeDown = () => Date.now() < downUntil;
+const outage = (err: unknown) =>
+  err instanceof Anthropic.APIConnectionError || (err instanceof Anthropic.APIError && ((err.status ?? 0) >= 500 || err.status === 429));
+const noteOutage = (err: unknown) => {
+  if (outage(err)) downUntil = Date.now() + DOWN_MS;
+};
+
 /** Claude's reading of one message; null when Claude is off or fails, and the rules answer instead. */
 export async function readIntent(text: string, now: Date, awaitingConfirm: boolean): Promise<{ intent: Intent; tokens: { input: number; output: number } } | null> {
-  if (!client) return null;
+  if (!client || claudeDown()) return null;
   const today = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "long" }).format(now);
   try {
     const res = await client.messages.parse({
@@ -62,6 +73,7 @@ export async function readIntent(text: string, now: Date, awaitingConfirm: boole
     return { intent: res.parsed_output, tokens: { input: res.usage.input_tokens, output: res.usage.output_tokens } };
   } catch (err) {
     console.error(`claude: ${why(err)}`); // logged only: the owner gets the rules' answer, never this
+    noteOutage(err);
     return null;
   }
 }
@@ -201,7 +213,7 @@ export function erixTalk(tools: ToolInfo[], now: Date, tokens: { input: number; 
         // The second try needs time to answer: without a second left, the first failure stands.
         const again = tries === 1 && passing(err) && until - Date.now() > RETRY_WAIT_MS + 1000;
         console.error(`claude: ${why(err)}${again ? ", trying once more" : ""}`);
-        if (!again) return null;
+        if (!again) return noteOutage(err), null;
         await new Promise((r) => setTimeout(r, RETRY_WAIT_MS));
       }
     }

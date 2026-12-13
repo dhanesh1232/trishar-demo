@@ -20,6 +20,7 @@ export async function startApp(upstream: string, env: Record<string, string> = {
       ANTHROPIC_API_KEY: KEYS.anthropic,
       ANTHROPIC_BASE_URL: upstream,
       TURNS_PER_MINUTE: "1000",
+      CLAUDE_DOWN_MS: "0", // each test sets the fake's Claude itself; a test of the down window starts its own app
       ...env,
     },
   });

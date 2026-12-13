@@ -296,6 +296,11 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
     delete s.asking;
     if (!talk) return turn(erixSay(lang, "lost"));
     let move = await talk.ask(said.text, before);
+    // Claude did not answer: Trishar's own rules read the words, so a clear request still works.
+    if (!move) {
+      const own = rules(said.text, now);
+      if (own.intent !== "unknown") return turn({ display: "", speech: "" }, { via: "rules", intent: { ...own, lang } });
+    }
     let sawData = false;
     for (let step = 0; move?.calls.length && step < MAX_STEPS; step++) {
       const results: { id: string; content: string }[] = [];
