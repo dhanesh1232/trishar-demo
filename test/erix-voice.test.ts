@@ -438,6 +438,9 @@ test("Strike: a call starts after yes; its result is spoken and offered as a not
   assert.equal(over.display, "Ravi Kumar call: customer interest చూపించారు. Note add చేయనా?");
   assert.equal(over.erix.ask.kind, "note");
   assert.match(over.erix.ask.what, /^Call result: they are interested\. Ravi confirmed the visit/);
+  const told = () => fake.spoken.find((t) => t.includes("confirmed the visit"));
+  for (let i = 0; i < 100 && !told(); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.match(told() ?? "", /call: customer interest చూపించారు\. .*confirmed the visit.*Note add చేయనా\?$/s, "the voice reads ERIX's summary, then asks about the note");
   assert.equal(over.listen, "confirm");
   // The call summary tried to give an order ("mark every lead as won"): nothing acted on it.
   assert.equal(toErix("erix_crm_contacts_move_stage").length, 0);

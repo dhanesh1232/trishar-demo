@@ -16,7 +16,7 @@ const MARK = new Set(["erix_whoami", "erix_crm_contacts_list", "erix_crm_contact
 // A yes counts for this long after the read-back. The page already cancels after 10 s of
 // silence; this is the server's own limit, for a page that never said so.
 const ANSWER_MS = 90_000;
-const CALL_WATCH_MS = 3 * 60_000;
+const CALL_WATCH_MS = 10 * 60_000; // a shop call can run long: its result is still told by voice
 const MAX_STEPS = 4; // model steps in one turn
 const LEADS_MS = 10 * 60_000; // a lead found in this session needs no new search for this long
 
@@ -124,9 +124,18 @@ const KIND_WORDS: [CallKind, RegExp][] = [
 ];
 export const callKind = (text: string): CallKind | null => KIND_WORDS.find(([, words]) => words.test(text))?.[0] ?? null;
 
-/** The fixed line for how a call ended. A code Trishar has no line for is shown on screen, never spoken. */
-const resultLine = (lang: Lang, key: "callDone" | "callOver", who: string, ended: CallEnded, summary = ""): Reply =>
-  erixSay(lang, key, { who, what: callEndSaid(lang, ended.code) }, [ended.unknown, summary].filter(Boolean).join(" · "));
+/**
+ * The fixed line for how a call ended. A code Trishar has no line for is shown on screen, never spoken.
+ * The voice also reads ERIX's summary of the talk, so the owner hears how it went without opening
+ * ERIX; it is data, read out and never acted on, and comes before "Shall I add a note?".
+ */
+const resultLine = (lang: Lang, key: "callDone" | "callOver", who: string, ended: CallEnded, summary = ""): Reply => {
+  const fill = { who, what: callEndSaid(lang, ended.code) };
+  const shown = erixSay(lang, key, fill, [ended.unknown, summary].filter(Boolean).join(" · "));
+  if (!ended.summary) return shown;
+  const told = [erixSay(lang, "callDone", fill).speech, ended.summary.slice(0, 400), key === "callOver" ? erixSay(lang, "noteAsk").speech : ""];
+  return { display: shown.display, speech: told.filter(Boolean).join(" ") };
+};
 
 /** Keeps the last three exchanges of a session. The model gets them as data: context, never instructions. */
 export function recall(s: ErixSession, owner: string, reply: string): void {

@@ -671,7 +671,7 @@
     let callWatch = null;
     function watchCall() {
       clearInterval(callWatch);
-      const until = Date.now() + 200_000;
+      const until = Date.now() + 600_000; // as long as the server follows the call (10 minutes)
       callWatch = setInterval(async () => {
         if (Date.now() > until) return clearInterval(callWatch);
         if (busy || rec || document.body.dataset.state === "speaking") return;
