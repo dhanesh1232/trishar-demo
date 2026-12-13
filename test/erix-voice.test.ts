@@ -207,6 +207,21 @@ test("Guard: a short phrase that only holds a send word is not a yes", async () 
   assert.equal(erix.sent.length, 1);
 });
 
+test("Guard: an everyday yes sends at once, with no second ask; the action's own word is a yes only for that action", async () => {
+  const s = sid();
+  // Each was asked again, or read as a no ("Sure, no problem" holds a "no"), before 13 Dec 2026.
+  for (const [said, sent] of [["Sure, no problem", 1], ["Make it okay like that", 2], ["okay, please send the WhatsApp message", 3], ["go ahead", 4]] as const) {
+    await readBack(s);
+    const r = await say(s, said);
+    assert.equal(r.awaitingConfirm, false, `"${said}" is not asked again`);
+    assert.equal(erix.sent.length, sent, `"${said}" is a yes`);
+  }
+  await readBack(s);
+  assert.match((await say(s, "okay, please call")).display, /Please say yes or no/, "a call word is not a yes to a WhatsApp");
+  assert.equal(erix.sent.length, 4);
+  await say(s, "vaddu");
+});
+
 test("Guard: the model cannot confirm by itself, and disconnecting drops what was read back", async () => {
   const s = sid();
   fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Pay now", confirmToken: "ct_made_up", idempotencyKey: "x".repeat(12) } }];

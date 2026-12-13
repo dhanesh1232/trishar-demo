@@ -4,7 +4,7 @@
 // tools and words; this file decides what happens.
 import type { Did } from "./memory.ts";
 import { erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, REMINDER_TOOL, SAVED_TOOL } from "../ai/claude.ts";
-import { askClaude, negative, plainNo, plainYes, rules } from "./intent.ts";
+import { askClaude, negative, okPhrase, otherAction, plainNo, plainYes, rules } from "./intent.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "../connectors/base.ts";
 import { callEndSaid, erixSay, switchFor, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
 import { callResult, names, people, read, tells, type CallEnded } from "./mark.ts";
@@ -192,10 +192,12 @@ type Answer = "yes" | "no" | "other";
 // Is this a yes to what was read back? A no always wins. A phrase of yes words only counts at
 // once. Anything else, in any language ("haan bhej do", "nahi", "ok, but first…", "Asha ki
 // pampu"), counts only as Claude reads it: a yes, a no, or neither.
-async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["tokens"]): Promise<Answer> {
-  if (negative(text)) return "no";
-  if (rules(text, now).intent === "cancel") return "no";
-  if (plainYes(text)) return "yes";
+async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["tokens"], kind = ""): Promise<Answer> {
+  const said = okPhrase(text); // "sure, no problem" is a yes: its "no" is not a no
+  if (negative(said)) return "no";
+  if (rules(said, now).intent === "cancel") return "no";
+  if (plainYes(said, kind)) return "yes";
+  if (otherAction(said, kind)) return "other"; // never a yes, whatever a model reads: another action was asked for
   if (!claude) return "other";
   const u = await askClaude(text, now, true);
   if (u.tokens) (tokens.input += u.tokens.input), (tokens.output += u.tokens.output);
@@ -221,7 +223,7 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
         log({ ...about, result: "cancelled", answer: "timeout" });
         return turn(erixSay(lang, "timeout"));
       }
-      const answer = await answerOf(said.text, now, claude, tokens);
+      const answer = await answerOf(said.text, now, claude, tokens, waiting.kind);
       if (now.getTime() - waiting.at > ANSWER_MS) {
         delete s.pending; // too old to act on; anything but a yes or no is a new request
         log({ ...about, result: "cancelled", answer: "timeout" });

@@ -36,12 +36,33 @@ export const wantsConnect = (text: string, names: readonly string[]) =>
 export const negative = (text: string) => NEG.test(norm(text)) || /pampaku|pampoddu|cheyyaku|cheyyoddu|పంపకు|పంపొద్దు|చేయకు|చేయొద్దు/.test(norm(text));
 
 // A yes to a read-back counts at once only when the whole phrase is yes words: "avunu", "sare pampu",
-// "ok send it". "Asha ki pampu" and "repu pampu" hold a send word and mean something else.
-const YES = new Set("yes yeah yep ok okay sure haan ha avunu avnu sare save confirm pettu send pampu pampandi pampinchu cheyyi cheyyandi అవును అవునండి సరే ఓకే హా యెస్ సేవ్ పెట్టు పంపు పంపండి పంపించు చేయి చెయ్యి చేయండి".split(" "));
+// "ok send it", "go ahead", "make it okay like that". "Asha ki pampu" and "repu pampu" hold a send
+// word and mean something else.
+const YES = new Set("yes yeah yep ok okay sure haan ha avunu avnu sare save confirm pettu send pampu pampandi pampinchu cheyyi cheyyandi go do done proceed fine alright correct parledu alaage alage అవును అవునండి సరే ఓకే హా యెస్ సేవ్ పెట్టు పంపు పంపండి పంపించు చేయి చెయ్యి చేయండి పర్లేదు అలాగే".split(" "));
 const YES_FILLER = new Set(["it", "please", "boss", "andi"]);
-export const plainYes = (text: string) => {
-  const words = norm(text).split(/\s+/).filter(Boolean);
-  return words.length > 0 && words.length <= 4 && words.some((w) => YES.has(w)) && words.every((w) => YES.has(w) || YES_FILLER.has(w));
+// Words that only carry a yes along: "make it okay like that", "go ahead and do it right away".
+const ALONG = new Set(["ahead", "make", "like", "that", "this", "just", "then", "now", "and", "the", "same", "way", "right", "away"]);
+// The action's own word is a yes only for the action that waits: "ok call" for a call, never for a WhatsApp.
+const ACTION_YES: Record<string, string[]> = {
+  call: ["call", "kaal", "కాల్"],
+  whatsapp: ["whatsapp", "message", "msg", "వాట్సాప్", "మెసేజ్"],
+  note: ["note", "add", "నోట్"],
+  stage: ["move", "stage", "change"],
+};
+// "Sure, no problem" is a yes: its "no" is not a no.
+const NO_PROBLEM = /\b(no problems?|no issues?|not a problem|no worries|why not)\b/g;
+export const okPhrase = (text: string) => norm(text).replace(NO_PROBLEM, "ok");
+/** The phrase names an action other than the one read back: "okay, call" while a WhatsApp waits. */
+export const otherAction = (text: string, kind: string) => {
+  const words = okPhrase(text).split(/\s+/);
+  return Object.entries(ACTION_YES).some(([k, ws]) => k !== kind && ws.some((w) => words.includes(w)));
+};
+/** `kind` is the action read back (call, whatsapp, note, stage), so its own word counts as a yes. */
+export const plainYes = (text: string, kind = "") => {
+  const words = okPhrase(text).split(/\s+/).filter(Boolean);
+  const also = new Set(ACTION_YES[kind] ?? []);
+  const yes = (w: string) => YES.has(w) || also.has(w);
+  return words.length > 0 && words.length <= 7 && words.some(yes) && words.every((w) => yes(w) || YES_FILLER.has(w) || ALONG.has(w));
 };
 // The same for a no to a question of Trishar's: "vaddu", "no boss", "cancel cheyyi". The owner's
 // reason may hold a no-word and still be the reason ("payment ledu ani gurthu cheyyi").
