@@ -69,6 +69,26 @@ test("fast path answers only clear phrases; the rest goes to Claude", () => {
   assert.ok(neutral("ok") && neutral("Yes please") && !neutral("avunu"));
 });
 
+test("'can you hear me' is answered at once by the rules, in the owner's language", () => {
+  for (const said of ["Can you hear me?", "can you hear me or not", "Are you there?", "Hello", "Vintunnava?", "నేను చెప్పేది వినిపిస్తుందా?"]) {
+    assert.equal(fast(said, now)?.intent, "hello", said);
+  }
+  for (const said of ["Hello, who has pending follow-ups?", "Hi Ravi ki message pampu", "hello can you tell me what the weather will be like tomorrow"]) {
+    assert.notEqual(fast(said, now)?.intent, "hello", `${said}: a real request is not a hello`);
+  }
+  const none = () => {};
+  assert.match(respond(rules("Can you hear me?", now), {}, now, customers, none).display, /hear you|listening/);
+  assert.match(respond(rules("Vintunnava?", now), {}, now, customers, none).display, /వింటున్నాను/);
+  const waiting: Session = {};
+  respond(rules("who has pending follow-ups", now), waiting, now, customers, none);
+  respond(rules("Set reminder for them tomorrow at 10 am", now), waiting, now, customers, none);
+  assert.ok(waiting.proposal, "the reminder waits for its yes");
+  const again = respond(rules("are you there", now), waiting, now, customers, none).display;
+  assert.match(again, /hear you|listening/);
+  assert.match(again, /yes or no|yes to save/, "a reminder waiting for its yes is asked about again");
+  assert.ok(waiting.proposal, "and it is still waiting");
+});
+
 test("fast path leaves a request for ERIX alone, even with a list or reminder word in it", () => {
   for (const said of [
     "Ravi ki follow-up kosam call cheyyi",

@@ -587,7 +587,7 @@ test("no words in the owner's mouth: a WhatsApp with nothing to say asks what to
   assert.equal(erix.sent.length, 0, "still nothing sent: the read-back waits for a yes");
   // The question was for one answer only.
   fake.script = [{ text: "Okay." }];
-  await say(sid(), "hello");
+  await say(sid(), "how is business today"); // not "hello": the rules answer that without Claude
   assert.ok(!fake.asked.at(-1)!.last.includes("Trishar just asked the owner"));
 });
 

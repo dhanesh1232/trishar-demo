@@ -118,6 +118,10 @@ export const needsClaude = (text: string, now: Date) => claudeOn && !fast(text, 
 // cheyyi", "… ani reminder message pampu") the phrase is still a request for ERIX, not Trishar's own list.
 const ACTION = /\b(call|whatsapp|message|msg|note|stage|pampu|pampali|pampandi|pampinchu)\b|కాల్|వాట్సా?ప్|మెసేజ్|నోట్|స్టేజ్|పంప/;
 
+// "Can you hear me?", "Are you there?", "Hello", "Vintunnava?": the owner checks Trishar is listening.
+const HELLO =
+  /\b(?:can|could|do) you hear me\b|\b(?:are )?you there\b|\bare you listening\b|^(?:hello|hi|hey)\b|\b(?:vintunn?aa?vaa?|vinipist(?:ond|und)aa?|unnaa?vaa?)\b|వింటున్నా|వినిపిస్తుం|ఉన్నావా|హలో/;
+
 /** The rules' answer when they are sure; null sends the message to Claude. */
 export function fast(text: string, now: Date): Intent | null {
   const s = norm(text);
@@ -125,6 +129,7 @@ export function fast(text: string, now: Date): Intent | null {
   const it = rules(text, now);
   if (it.intent === "undo") return it; // the rule already takes only a whole undo phrase
   if (it.intent === "confirm" || it.intent === "cancel") return words <= 3 ? it : null;
+  if (it.intent === "hello") return it; // short by rule, and "can you hear me or not" is still a hello
   if (NEG.test(s)) return null;
   if (ACTION.test(s)) return null;
   if (it.intent === "list_pending") return words <= 10 ? it : null;
@@ -138,7 +143,7 @@ export function rules(text: string, now: Date): Intent {
   const s = norm(text);
   const lang: Lang =
     /[ఀ-౿]/.test(s) ||
-    /\b(evari|evaru|unnay|unnaru|teesey|chupinch|choopinch|undaa|undi\b|repu|ellundi|avunu|vaddu|pettu|petti|cheyyi|cheyandi|sare|ledu|gantala|udayam|sayantram|valla|vaalla|vaaram|cheppu|eeroju|repati|aalasya|gaduvu|venakki)/.test(s) ||
+    /\b(evari|evaru|unnay|unnaru|unnav|vintunn|vinipist|teesey|chupinch|choopinch|undaa|undi\b|repu|ellundi|avunu|vaddu|pettu|petti|cheyyi|cheyandi|sare|ledu|gantala|udayam|sayantram|valla|vaalla|vaaram|cheppu|eeroju|repati|aalasya|gaduvu|venakki)/.test(s) ||
     // Whole words of typed Telugu that the list above misses: "Ravi ki message pampali".
     /\b(ki|ku|ni|lo|tho|oka|gurinchi|kosam|kavali|emiti|enti|pampu|pampali|pampandi|pampinchu|pampaku|pampoddu|cheyyali|cheyyandi|chesi|marchu|marchali|matladali)\b/.test(s)
       ? "te"
@@ -157,7 +162,9 @@ export function rules(text: string, now: Date): Intent {
         ? "cancel"
         : /\b(yes|yeah|yep|ok|okay|sure|haan|ha|avunu|avnu|sare|save|confirm|pettu)\b|అవును|సరే|ఓకే|హా|పెట్టు|సేవ్|యెస్/.test(s)
           ? "confirm"
-          : "unknown";
+          : HELLO.test(s) && !ACTION.test(s) && s.split(/\s+/).length <= 6
+            ? "hello"
+            : "unknown";
   // Which follow-ups a list asks for; other intents carry "all".
   const range: Range = intent !== "list_pending"
     ? "all"

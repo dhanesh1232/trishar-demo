@@ -7,7 +7,7 @@ import { shownWhen, spokenWhen } from "./mouth.ts";
 export type Lang = "te" | "en";
 export type Range = "all" | "today" | "tomorrow" | "overdue" | "week";
 export type Intent = {
-  intent: "list_pending" | "set_reminder" | "reminders" | "confirm" | "cancel" | "undo" | "unknown";
+  intent: "list_pending" | "set_reminder" | "reminders" | "confirm" | "cancel" | "undo" | "hello" | "unknown";
   date: string | null; // YYYY-MM-DD, India time
   time: string | null; // HH:MM, 24-hour
   lang: Lang;
@@ -148,6 +148,7 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       () => "Nothing is waiting for a yes. Ask me about pending follow-ups first.",
     ],
     waiting: [() => "Should I save it? Just say yes or no.", () => "Say yes to save, or no to cancel."],
+    hello: [() => "Yes, I can hear you. How can I help?", () => "I'm here and listening. Go ahead."],
     help: [
       () => "I can tell you who needs a follow-up, and set reminders. Try asking, who has pending follow-ups?",
       () => "Ask me which customers have pending follow-ups.",
@@ -215,6 +216,7 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       () => "Save చేయడానికి ఏమీ లేదు. ఎవరికి follow-up ఉందో అడగండి.",
     ],
     waiting: [() => "Save చేయనా? అవును లేదా వద్దు అని చెప్పండి.", () => "Save చేయాలంటే అవును అనండి. వద్దంటే వద్దు అనండి."],
+    hello: [() => "హా, వింటున్నాను. చెప్పండి.", () => "ఉన్నాను, వింటున్నాను. ఏం కావాలి?"],
     help: [
       () => "ఎవరికి follow-up pending ఉందో చెప్తాను. Reminders కూడా పెడతాను. ఇలా అడగండి, pending follow-ups ఎవరికి ఉన్నాయి?",
       () => "Pending follow-ups ఎవరికి ఉన్నాయో అడగండి.",
@@ -605,6 +607,13 @@ export function respond(
       if (!s.proposal) return say("ok");
       delete s.proposal;
       return say("cancelled");
+
+    case "hello": {
+      // "Can you hear me?" gets an answer at once; a reminder waiting for its yes is asked about again.
+      if (!s.proposal) return say("hello");
+      const [hi, wait] = [say("hello"), say("waiting")];
+      return { display: `${hi.display} ${wait.display}`, speech: `${hi.speech} ${wait.speech}` };
+    }
 
     default:
       return say(s.proposal ? "waiting" : "help");

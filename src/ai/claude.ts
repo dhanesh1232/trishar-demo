@@ -16,7 +16,7 @@ const TIMEOUT_MS = 4000;
 // harder turn could run out before the reply and be dropped. Only tokens used are billed.
 const MAX_TOKENS = 4096;
 const IntentSchema = z.object({
-  intent: z.enum(["list_pending", "set_reminder", "reminders", "confirm", "cancel", "undo", "unknown"]),
+  intent: z.enum(["list_pending", "set_reminder", "reminders", "confirm", "cancel", "undo", "hello", "unknown"]),
   date: z.string().nullable(),
   time: z.string().nullable(),
   lang: z.enum(["te", "en"]),
@@ -32,6 +32,7 @@ Pick one intent:
 - confirm: agrees to the action just read back (yes, ok, avunu, sare, haan, pettu, save it), in any language. Use it only when a reminder is waiting for confirmation, and only when the whole message agrees: a message that names another person, day or time, or asks for anything else, is unknown.
 - cancel: declines (no, vaddu, cancel, don't, wait), in any language.
 - undo: takes back what Trishar just saved ("undo", "venakki teesuko", "wapas lo", "undo pannu"), in any language. Use it only when the whole message asks for that.
+- hello: only checks that Trishar is there and listening ("can you hear me?", "are you there?", "hello", "vintunnava?"), with no other request in it.
 - unknown: anything else.
 
 Telugu numbers: okati/ఒకటి/ఒంటి 1, rendu/రెండు 2, moodu/మూడు 3, nalugu/నాలుగు 4, aidu/ఐదు 5, aaru/ఆరు 6, edu/ఏడు 7, enimidi/ఎనిమిది 8, tommidi/తొమ్మిది 9, padi/పది 10, padakondu/పదకొండు 11, pannendu/పన్నెండు 12. "-nnara"/"న్నర" adds half an hour (padinnara = 10:30). gantalaki/గంటలకు means "at ... o'clock". udayam/ఉదయం is morning, madhyahnam/మధ్యాహ్నం afternoon, sayantram/సాయంత్రం evening, ratri/రాత్రి night. repu/రేపు is tomorrow (repati/రేపటి: tomorrow's), ellundi/ఎల్లుండి the day after, eeroju/ఈరోజు today, ee vaaram/ఈ వారం this week, aalasyam/ఆలస్యం late. A bare hour from 7 to 11 means morning; 1 to 6 means afternoon or evening.
