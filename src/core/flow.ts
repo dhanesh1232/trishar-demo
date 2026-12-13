@@ -2,7 +2,7 @@
 // allows it, else after a read-back and the owner's yes), and take the last save back on "undo".
 // Replies are built here from data, never written by the model, so they match what gets saved.
 import { randomUUID } from "node:crypto";
-import { shownWhen, spokenWhen } from "./words.ts";
+import { shownWhen, spokenWhen } from "./mouth.ts";
 
 export type Lang = "te" | "en";
 export type Range = "all" | "today" | "tomorrow" | "overdue" | "week";

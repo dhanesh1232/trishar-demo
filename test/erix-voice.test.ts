@@ -7,9 +7,9 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { maskPhones } from "../src/activity.ts";
-import { callEnd, callEndSaid, erixSay } from "../src/flow.ts";
-import { callKind } from "../src/guard.ts";
+import { maskPhones } from "../src/core/memory.ts";
+import { callEnd, callEndSaid, erixSay } from "../src/core/flow.ts";
+import { callKind } from "../src/core/guard.ts";
 import { startApp } from "./app.ts";
 import { CALL_WENT_WELL, LEADS, ownerConnects, startFakeErix, type FakeErix } from "./fake-erix.ts";
 import { startFake, type Fake } from "./fake-upstream.ts";
@@ -592,7 +592,7 @@ test("no words in the owner's mouth: a WhatsApp with nothing to say asks what to
 });
 
 test("a lead found in a session is known for ten minutes, then forgotten", async () => {
-  const { erixPeople } = await import("../src/guard.ts");
+  const { erixPeople } = await import("../src/core/guard.ts");
   let leads = LEADS.slice(0, 1);
   const stub = {
     tools: async () => [{ name: "erix_crm_followups_due", description: "", inputSchema: {} }],

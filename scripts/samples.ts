@@ -8,8 +8,8 @@
 //   docker compose run --rm -v ./scripts:/app/scripts -v ./samples:/app/samples trishar node scripts/samples.ts
 // About ₹4 a run.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { istDate, respond, type Customer, type Lang } from "../src/flow.ts";
-import { synthesize, voice } from "../src/sarvam.ts";
+import { istDate, respond, type Customer, type Lang } from "../src/core/flow.ts";
+import { synthesize, voice } from "../src/ai/sarvam.ts";
 
 const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
 const now = new Date();

@@ -2,7 +2,7 @@
 // from the environment. Every call has a timeout, and errors carry a short code, never
 // Sarvam's text, so nothing the owner said can reach the logs.
 import { randomUUID } from "node:crypto";
-import type { Lang } from "./flow.ts";
+import type { Lang } from "../core/flow.ts";
 
 const BASE = process.env.SARVAM_BASE_URL ?? "https://api.sarvam.ai"; // tests point this at a fake
 const key = process.env.SARVAM_API_KEY;

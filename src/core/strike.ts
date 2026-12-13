@@ -1,9 +1,9 @@
 // Strike: what Trishar does in ERIX: a note, a stage move, a WhatsApp message, a phone call.
 // Always in two steps. `propose` changes nothing and returns what would happen; `carryOut`
-// runs only after the owner's own yes (src/guard.ts), with exactly the proposed arguments.
+// runs only after the owner's own yes (src/core/guard.ts), with exactly the proposed arguments.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { Refused, type Connector } from "./connectors/base.ts";
+import { Refused, type Connector } from "../connectors/base.ts";
 import { read } from "./mark.ts";
 
 type Args = Record<string, unknown>;

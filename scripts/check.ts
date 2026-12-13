@@ -1,6 +1,6 @@
 // Shared by the eval scripts: the utterance list and the intent check.
 import { readFileSync } from "node:fs";
-import { istDate, type Intent, type Lang, type Range } from "../src/flow.ts";
+import { istDate, type Intent, type Lang, type Range } from "../src/core/flow.ts";
 
 export type Utterance = {
   id: string;

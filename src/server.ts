@@ -5,19 +5,19 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { record, recent, type Did } from "./activity.ts";
-import { afterWake, askClaude, claudeOn, fast, namesReady, naming, needsClaude, neutral, rules, spokenNames, understand, wantsConnect, type Understood } from "./brain.ts";
+import { record, recent, type Did } from "./core/memory.ts";
+import { afterWake, askClaude, claudeOn, fast, namesReady, naming, needsClaude, neutral, rules, spokenNames, understand, wantsConnect, type Understood } from "./core/intent.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
-import { demoCheck } from "./demo-check.ts";
-import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
-import { awaited, callCheck, erixFailed, erixPeople, erixTurn, level, recall, type ErixSession, type Turn } from "./guard.ts";
-import { cost, Limits } from "./limits.ts";
-import { whoami } from "./mark.ts";
+import { demoCheck } from "./app/demo-check.ts";
+import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./core/flow.ts";
+import { awaited, callCheck, erixFailed, erixPeople, erixTurn, level, recall, type ErixSession, type Turn } from "./core/guard.ts";
+import { cost, Limits } from "./app/limits.ts";
+import { whoami } from "./core/mark.ts";
 import {
   clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
   type Voice,
-} from "./sarvam.ts";
+} from "./ai/sarvam.ts";
 
 const num = (name: string, fallback: number) => {
   const v = Number(process.env[name] ?? fallback);

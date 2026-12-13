@@ -1,7 +1,7 @@
 // A stand-in for Sarvam and Claude, so failure cases can be tested without keys or cost.
 // Each service can answer, fail with HTTP 500, hang, or (speech-to-text) hear nothing.
 import { createServer, type IncomingMessage } from "node:http";
-import { rules } from "../src/brain.ts";
+import { rules } from "../src/core/intent.ts";
 
 export type Mode = "ok" | "500" | "hang" | "empty" | "drop-once"; // drop-once: the next call loses its connection, then all is well
 /** One step of "Claude" in an ERIX turn: call a tool, or say the reply. */

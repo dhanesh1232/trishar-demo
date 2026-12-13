@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { afterWake, clock, fast, neutral, rules } from "../src/brain.ts";
-import { istDate, respond, type Customer, type Intent, type Reminder, type Session } from "../src/flow.ts";
-import { level, LEVELS } from "../src/guard.ts";
-import { spokenWhen } from "../src/words.ts";
+import { afterWake, clock, fast, neutral, rules } from "../src/core/intent.ts";
+import { istDate, respond, type Customer, type Intent, type Reminder, type Session } from "../src/core/flow.ts";
+import { level, LEVELS } from "../src/core/guard.ts";
+import { spokenWhen } from "../src/core/mouth.ts";
 
 const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
 // Saturday 28 Nov 2026, 11:00 India time.

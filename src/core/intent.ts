@@ -4,7 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import type { ToolInfo } from "./connectors/base.ts";
+import type { ToolInfo } from "../connectors/base.ts";
 import { istDate, type Intent, type Lang, type Range } from "./flow.ts";
 
 const MODEL = "claude-haiku-5-5"; // fast enough for a spoken turn
@@ -87,7 +87,7 @@ const why = (err: unknown) =>
           ? `HTTP ${err.status}`
           : "bad reply";
 
-// ---- ERIX: the model chooses tools and words; code decides what runs (src/guard.ts) ----
+// ---- ERIX: the model chooses tools and words; code decides what runs (src/core/guard.ts) ----
 
 const ERIX_SYSTEM = `You are Trishar, a voice assistant for a small shop owner in Andhra Pradesh or Telangana. The owner speaks Telugu, English or a mix. You read and act in ERIX, the owner's customer app, only through the tools you are given. Those tools are the permissions the owner has switched on in ERIX.
 

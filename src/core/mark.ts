@@ -2,7 +2,7 @@
 // how a call went. Reading changes nothing, so it runs without asking. Every answer from
 // ERIX is checked for shape here before the rest of Trishar uses it.
 import { z } from "zod";
-import { Refused, type Connector } from "./connectors/base.ts";
+import { Refused, type Connector } from "../connectors/base.ts";
 import { callEnd, istDate, NOBODY_TALKED, type Customer } from "./flow.ts";
 
 type Data = Record<string, unknown>;

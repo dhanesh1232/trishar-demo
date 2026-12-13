@@ -60,7 +60,7 @@ You can narrow the list by day: "రేపటి ఫాలో అప్స్ �
 
 ## ERIX (Connect ERIX)
 
-Trishar can read and act in ERIX, the shop's customer app, once the owner connects it. The code follows the pitch: **Mark** reads (`src/mark.ts`), **Guard** decides what may run (`src/guard.ts`), **Strike** acts (`src/strike.ts`).
+Trishar can read and act in ERIX, the shop's customer app, once the owner connects it. The code follows the pitch: **Mark** reads (`src/core/mark.ts`), **Guard** decides what may run (`src/core/guard.ts`), **Strike** acts (`src/core/strike.ts`).
 
 **Run it on the laptop.** ERIX is used only for requests that come from the computer running Trishar. Start Trishar with `npm start` and open `http://localhost:3000`. Inside Docker every request looks like it comes from another machine, so with the Docker quick start the ERIX card stays hidden. `TRISHAR_ERIX_REMOTE=true`, and only that value, lets ERIX be used through a tunnel; the server logs a warning while it is on. The sign-in's return address is accepted from this computer only, whatever that setting says.
 
@@ -115,15 +115,15 @@ For a local ERIX, set `ERIX_API_BASE` to its API address (`http://127.0.0.1:4000
 ## Files
 
 - `src/server.ts`: Hono server for the pages and the API (`/api/turn`, `/api/speech/:id`, `/api/filler/:lang/:i`, `/api/status`, `/api/pending`, `/api/reminders`, `/api/voice-sample`). Filler sounds are made at start in the voice in use and kept in `store/`.
-- `src/flow.ts`: the conversation, and every reply as a screen line and a speech line. Reminders are saved only after a yes.
-- `src/words.ts`: when a reminder fires, as the screen shows it and as the voice says it.
-- `src/brain.ts`: keyword rules for clear phrases, Claude for the rest.
-- `src/sarvam.ts`: Sarvam speech. Saaras v4 speech-to-text (auto-detect, plain transcription) and Bulbul text-to-speech (MP3, 24 kHz, pace 1.0, `enable_preprocessing` on).
-- `src/limits.ts`: per-visitor rate limit and the daily spend cap.
+- `src/core/flow.ts`: the conversation, and every reply as a screen line and a speech line. Reminders are saved only after a yes.
+- `src/core/mouth.ts`: when a reminder fires, as the screen shows it and as the voice says it.
+- `src/core/intent.ts`: keyword rules for clear phrases, Claude for the rest.
+- `src/ai/sarvam.ts`: Sarvam speech. Saaras v4 speech-to-text (auto-detect, plain transcription) and Bulbul text-to-speech (MP3, 24 kHz, pace 1.0, `enable_preprocessing` on).
+- `src/app/limits.ts`: per-visitor rate limit and the daily spend cap.
 - `src/connectors/base.ts`, `src/connectors/erix.ts`: the small connector interface, and ERIX behind it (sign-in with PKCE, token storage and renewal, the MCP client).
-- `src/mark.ts`, `src/guard.ts`, `src/strike.ts`: ERIX reads, the rules for what may run, and the two-step writes.
-- `src/activity.ts`: the owner's local record of what Trishar did with ERIX.
-- `src/demo-check.ts`, `scripts/demo-check.ts`: the pre-demo check and its command.
+- `src/core/mark.ts`, `src/core/guard.ts`, `src/core/strike.ts`: ERIX reads, the rules for what may run, and the two-step writes.
+- `src/core/memory.ts`: the owner's local record of what Trishar did with ERIX.
+- `src/app/demo-check.ts`, `scripts/demo-check.ts`: the pre-demo check and its command.
 - `scripts/erix-eval.ts`: the tool-pick check against the running app.
 - `public/index.html`, `public/voices.html`: the two pages.
 - `data/customers.json`: 20 made-up customers with made-up phone numbers; only the last 4 digits ever leave the server. Reminders and the spend total live in `store/` on the Docker volume `store`; `docker compose down -v` clears them.
