@@ -1,8 +1,76 @@
 # Next
 
-## Tomorrow (13 Dec 2026), in this order
+## Done on 13 Dec 2026
 
-### 1. ERIX-off fixes first (about 2 hours)
+All on the `final-fixes` branch and pushed. 91 tests and 19 browser checks pass.
+
+- Reminder facts: every answer about saved reminders is read from the saved list, never guessed by ERIX's model (fefd0ab).
+- Show reminders by voice, with a day: "show the reminders for tomorrow", "Lakshmi reminder undaa?" (fefd0ab).
+- Folder layout: pipeline steps in `src/core`, speech and every Claude call in `src/ai`, app limits in `src/app` (766ce9a, d016842).
+- Remove by voice: "remove Dhanesh reminder for today" removes that person's reminders for that day at once and
+  says how many and when. "Undo" brings them back. With no name, nothing is removed (4f85da4).
+- Reminder by name (bug fix): "set reminder for Ravi tomorrow at 10 am" saved reminders for the 5 customers due and
+  none for Ravi. Now only the person named. A name that matches no customer saves nothing. The same person at the
+  same time is never saved twice (637c453).
+- Reschedule by voice: "move Ravi's reminder to 4 pm", "reschedule Ravi from tomorrow 10 am to day after tomorrow 11 am".
+  Says the old and the new time; "undo" puts the old time back. A new reminder for someone who already has one at
+  another time asks "Shall I move it?" instead of adding a second one (12a418e).
+- Sessions: each browser tab is one session. A reload or hard reload keeps its conversation; a new tab or Reset
+  starts a new one. Session history at `/sessions` (laptop only), one page per session id, with each turn's timing (a630e75).
+- Slow replies: cause found and measured (next section). The voice log now shows each reply's length.
+
+## Next, in this order
+
+### 1. Slow replies (cause found 13 Dec 2026)
+
+Log from the founder's voice test (times only):
+
+```
+turn: heard in 1684 ms, answered in 3108 ms (claude)   tts: first sound in 159 ms
+turn: heard in 358 ms, answered in 2004 ms (claude)    tts: first sound in 139 ms
+turn: heard in 666 ms, answered in 9 ms (rules)        tts: first sound in 2565 ms
+turn: heard in 338 ms, answered in 2 ms (rules)        tts: first sound in 2550 ms
+turn: heard in 435 ms, answered in 2 ms (rules)        tts: first sound in 3542 ms
+```
+
+Probe on 13 Dec (typed turns, rules answer in 0 to 6 ms, only the voice start measured):
+
+```
+after a pause:      1561 ms, then 476, 226, 223 ms (replies of 31 to 76 characters)
+after 30 s quiet:   timed out (no voice at all); 3 s later 488 ms
+after 30 s quiet:   881 ms; 3 s later 133 ms
+```
+
+New connections from this laptop (connect time in seconds, 6 tries each):
+
+```
+api.sarvam.ai       0.03 0.03 0.03 1.05 1.05 1.06
+www.google.com      0.03 2.05 2.05 2.04 0.02 0.02
+api.anthropic.com   0.05 0.01 2.04 3.07 2.04 1.02
+```
+
+- Cause: about half of all new internet connections from this laptop stall 1 to 3 seconds before they connect
+  (the first connect packet is lost and sent again). Sarvam, Google and Anthropic all show it, so it is this
+  laptop's network (WSL2 or the Wi-Fi), not Trishar's code and not Sarvam.
+- Trishar opens a new connection after a quiet pause, so the first reply after a pause starts 1 to 5 seconds late,
+  and sometimes the voice times out. A reply right after another starts in 0.1 to 0.5 seconds.
+- Not the cause: the reply's length (a 31-character reply was the slowest) or the brain rules (0 to 9 ms).
+- Fixed cost on every voice turn: 0.9 s of quiet before the recording is sent, 0.3 to 0.7 s of speech to text,
+  and 2 to 3 s of Claude when the rules miss ("can you hear me" has no rule).
+
+Fix plan, seconds first:
+
+1. Warm the line while the owner speaks: when the mic opens, the server makes one free request to Sarvam (and to
+   Claude when it may answer), so the connection is open before the words arrive. Saves 1 to 3 s after a pause. About 45 minutes.
+2. Voice start: give up on a stuck first voice request after 2.5 s instead of 5 s, and try once more on a new
+   connection. Saves 2.5 s in the worst case, and the voice never goes missing. About 30 minutes.
+3. "Can you hear me", "are you there", "vintunnava": answered by the rules with a ready-made sound, no Claude.
+   Saves 2 to 3 s. About 45 minutes.
+4. Check the finale network: run the connect test above on the venue Wi-Fi or a phone hotspot. If the stall is gone
+   there, fixes 1 and 2 matter less. On this laptop, try WSL's mirrored networking. 10 minutes.
+5. Later, milliseconds: 0.9 s of quiet down to 0.7 s; hands-free sends less silence to speech to text.
+
+### 2. ERIX-off fixes (about 2 hours)
 
 Each is one commit with one test. Run the linked tests, then the full `npm test`, then the browser check.
 
@@ -13,30 +81,25 @@ Each is one commit with one test. Run the linked tests, then the full `npm test`
 - A read (list, follow-ups) that times out: try once more. Never retry a write (WhatsApp, call, note, stage). About 30 minutes.
 - Skip: keeping the last ERIX list on disk for when ERIX is off. It stores customer data on the laptop and the list goes stale.
 
-### 2. Restyle: colours, font and spacing only
+### 3. Restyle: colours, font and spacing only
 
-- Do not change the structure: same layout, same elements, same ids. The 18 browser checks must pass unchanged.
+- Do not change the structure: same layout, same elements, same ids. The 19 browser checks must pass unchanged.
+  The new Session history page gets the same colours and font.
 - Direction: emerald green as the main colour, in light and dark mode. Look up current emerald palettes
   and Indian-language font support before choosing (research first).
 - Every text and button colour keeps readable contrast (WCAG AA). Telugu text must render well in the chosen font.
 - Change only the colour, font and spacing values at the top of the page's style. Show before and after screenshots at 375 px and 1440 px.
 
-### 3. Low priority, after 1 and 2: reminders by voice, and leads
+### 4. Low priority, after 1 to 3: reminders by voice, and leads
 
-Found by the founder's voice tests on 12 and 13 Dec 2026.
+Found by the founder's voice tests on 12 and 13 Dec 2026. The reminder facts, showing, removing and
+moving reminders by voice, and keeping conversations across reloads are done (see the top).
 
-- First of these (a wrong fact): after a reload, "please remove that Dhanesh reminder for tomorrow" got
-  "I did not save a reminder for Dhanesh", but the reminder was saved. No fixed reply says that: ERIX's model
-  made it up, because it cannot read Trishar's reminders. Rule: Trishar never states a fact it has not checked.
-  Fix: reminder phrases stay in Trishar's own flow, which reads the saved reminders; ERIX's model is told it
-  cannot see them. About 45 minutes.
-- "Show the reminders for tomorrow" by voice is not understood ("tell me again"). Add a "list reminders" request
-  with a day filter, read from the saved reminders. About 45 minutes.
-- "Remove Dhanesh reminder for tomorrow" only works as "undo", for the last save, within 5 minutes. Add removing
-  a saved reminder by name and day, of any age and after a reload. Removed at once and verified by reading back;
-  "undo" brings it back (Guard: an action at once needs an undo). About 1 hour.
 - Day words: weekday names ("Monday", "somavaram") are not understood, only today, tomorrow and day after.
-  A reminder set on Saturday for Monday must be found on Sunday as "tomorrow". About 30 minutes.
+  This also limits "move Ravi's reminder to Monday". A reminder set on Saturday for Monday must be found on
+  Sunday as "tomorrow". About 30 minutes.
+- Session history keeps growing: no delete or trim yet. Add "Reset demo also clears history" or a trim
+  before real use. About 20 minutes.
 - "Send WhatsApp" asked back something like "Show WhatsApp?". Repeat the test, read the activity log, and fix
   the read-back wording. About 30 minutes, after the cause is known.
 - Founder's rule, 13 Dec 2026: in another app (ERIX), a non-sensitive action runs at once, without a yes.
@@ -73,8 +136,6 @@ Found by the founder's voice tests on 12 and 13 Dec 2026.
       The activity log and the screen show only the last 4 digits.
     - About 2 hours with tests, built on Memory plan B below.
   - About 2 to 3 hours with tests.
-- Memory across sessions: what was said and done before a reload is kept (activity, reminders), so an old
-  reminder can be found, removed, or used again. This joins Memory plan B below. About 1 to 2 hours.
 
 ## After the finale: data dashboard (laptop only)
 

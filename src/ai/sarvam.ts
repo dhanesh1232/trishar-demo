@@ -90,7 +90,8 @@ async function fill(clip: Clip): Promise<void> {
     try {
       const reader = res.body!.getReader();
       for (let r = await reader.read(); !r.done; r = await reader.read()) {
-        if (!clip.chunks.length) console.log(`tts: first sound in ${Date.now() - clip.at} ms`);
+        // The reply's length and language, never its words: to see whether long replies start late.
+        if (!clip.chunks.length) console.log(`tts: first sound in ${Date.now() - clip.at} ms (${clip.text.length} chars, ${clip.lang})`);
         clip.chunks.push(Buffer.from(r.value));
         notify();
       }
