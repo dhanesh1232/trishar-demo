@@ -71,6 +71,9 @@ test("connect by voice: the page is told to open ERIX, and only on the computer 
   assert.match(r.display, /Allow నొక్కండి/);
   assert.equal(r.via, "rules", "no model is needed to hear this");
   assert.equal((await say(s, "Hey Trishar, Eric's connect cheyyi")).connect, true, "ERIX as speech-to-text writes it");
+  for (const heard of ["Erik connect cheyyi", "connect Eric", "Erik's connect please", "ఎరిక్ connect చేయి"]) {
+    assert.equal((await say(s, heard)).connect, true, `"${heard}" is ERIX too`);
+  }
   assert.equal((await say(s, "generic connect cheyyi")).connect, false, "the same letters inside another word are not the app");
   const far = await say(s, "Hey Trishar, ERIX connect cheyyi", TUNNEL);
   assert.equal(far.connect, false, "a visitor through a tunnel cannot start a sign-in");
