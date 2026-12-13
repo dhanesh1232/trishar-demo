@@ -85,7 +85,8 @@ const NEUTRAL = /^(ok|okay|yes|yeah|yep|no|nope|sure|save|cancel|done|undo|haan|
 // nothing. A phrase is undo when it holds an undo word (or "take … back") and every other word is
 // a filler: "please undo it", "make it undo", "undo karo please", "venakki teesuko". A name, a day or
 // a "don't" is not a filler, so "undo the reminder for Ravi" stays a request. Claude reads other languages.
-const UNDO_WORDS = new Set("undo venakki వెనక్కి wapas vapas वापस".split(" "));
+// "Andu", "undu": how speech-to-text wrote a spoken "undo" (13 Dec 2026, "Trishar Andu. Andu.").
+const UNDO_WORDS = new Set("undo andu undu undoo andoo అండు అన్డు అన్డూ venakki వెనక్కి wapas vapas वापस".split(" "));
 const UNDO_FILLER = new Set(
   "ok okay yeah yes hey oh sorry actually trishar trisha please pls plz it that this make do just the last one now can you could take back reminder reminders save saved boss sir andi ji cheyyi cheyyandi cheyyu karo kar kardo pannu pannunga lo le teesuko teesko tiskondi teesukondi తీసుకో తీసుకోండి చేయి చేయండి लो ले करो कर दो".split(" "),
 );

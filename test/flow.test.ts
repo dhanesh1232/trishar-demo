@@ -75,6 +75,13 @@ test("the voice says ERIX and ECODrIx as one word, never letter by letter", () =
   assert.equal(oneWord("Erixon and PERIX stay", "en"), "Erixon and PERIX stay", "only the whole name");
 });
 
+test("undo as speech-to-text writes it ('Andu') is an undo; 'andu' inside a request is not", () => {
+  for (const said of ["Andu", "Trishar Andu. Andu.", "Andu. Trisha Andu.", "undu please"]) {
+    assert.equal(rules(said, now).intent, "undo", said);
+  }
+  assert.notEqual(rules("andulo Ravi reminder undaa", now).intent, "undo");
+});
+
 test("'Yes, make a call' is a yes to a call read-back, and only to a call", () => {
   // 13 Dec 2026, 11:26: each of these was answered "Please say yes or no".
   for (const said of ["Yes, make a call", "Yes. Yes, make a call.", "Make a call, yes.", "Yes, call.", "Okay, place the call"]) {
