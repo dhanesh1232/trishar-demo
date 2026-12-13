@@ -687,7 +687,9 @@ test("refusals: fixed lines for the daily limit and the 24-hour window, ERIX's o
 
   erix.refuse.erix_connect_whatsapp_send = "The 24-hour reply window is closed. Send an approved template instead.";
   fake.explain = { kind: "reply_window", telugu: "invented text" };
-  assert.match((await readBack(sid())).display, /^ఈ customer గత 24 గంటల్లో message చేయలేదు.*template పేరు చెప్తే/);
+  const closed = (await readBack(sid())).display;
+  assert.match(closed, /^ఈ customer తో 24-hour window open లో లేదు.*ERIX number కి ఒక message పంపమని చెప్పండి\. అప్పుడు నేను పంపుతాను\./);
+  assert.doesNotMatch(closed.split(" (")[0], /template/i, "plain text only: Trishar offers no template (ERIX's own sentence follows in brackets)");
 
   // In English the owner hears ERIX's sentence itself.
   erix.refuse.erix_connect_whatsapp_send = "This number is not on the allowed list.";
@@ -740,7 +742,7 @@ test("24-hour window: the owner names a template next, and Trishar knows which l
   erix.refuse.erix_connect_whatsapp_send = "The 24-hour reply window is closed. Send an approved template instead.";
   fake.explain = { kind: "reply_window", telugu: "" };
   fake.script = [{ tool: "erix_crm_contacts_list", args: { query: "ravi" } }, { tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Hi Ravi" } }];
-  assert.match((await say(s, "Ravi ki oka WhatsApp message pampali")).display, /template పేరు చెప్తే అది పంపుతాను/);
+  assert.match((await say(s, "Ravi ki oka WhatsApp message pampali")).display, /ERIX number కి ఒక message పంపమని చెప్పండి\. అప్పుడు నేను పంపుతాను\./);
 
   erix.refuse = {};
   fake.asked.length = 0;
@@ -748,7 +750,7 @@ test("24-hour window: the owner names a template next, and Trishar knows which l
   const asked = await say(s, "visit_reminder template pampali");
   // The model is told who "the lead" is and what was said, as data.
   assert.match(fake.asked[0].last, /<erix_data from="leads seen so far">.*Ravi Kumar/);
-  assert.match(fake.asked[0].last, /<erix_data from="earlier in this conversation">.*Owner: Ravi ki oka WhatsApp message pampali.*Trishar: ఈ customer గత 24 గంటల్లో/s);
+  assert.match(fake.asked[0].last, /<erix_data from="earlier in this conversation">.*Owner: Ravi ki oka WhatsApp message pampali.*Trishar: ఈ customer తో 24-hour window open లో లేదు/s);
   assert.equal(asked.erix.ask.kind, "whatsapp");
   assert.equal(erix.sent.length, 0);
   await say(s, "avunu");
