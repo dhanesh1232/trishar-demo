@@ -144,6 +144,7 @@ export type Decision = "ALLOW" | "DENY" | "ASK_APPROVAL" | "ASK_INFO";
 type Level = { decision: "ALLOW" | "ASK_APPROVAL"; undo: boolean; why: string };
 export const LEVELS: Readonly<Record<string, Level>> = {
   reminder: { decision: "ALLOW", undo: true, why: "Trishar's own record; undo removes it" },
+  reminder_remove: { decision: "ALLOW", undo: true, why: "Trishar's own record; undo puts it back" },
   note: { decision: "ASK_APPROVAL", undo: false, why: "a change in ERIX, which cannot delete a note" },
   stage: { decision: "ASK_APPROVAL", undo: false, why: "a change in ERIX" },
   whatsapp: { decision: "ASK_APPROVAL", undo: false, why: "the customer reads it" },

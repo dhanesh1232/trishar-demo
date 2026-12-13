@@ -329,6 +329,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
 
     let saved = 0;
     let undone = 0;
+    let removed = 0;
     let reply: Reply;
     let said = lang; // the language the reply is spoken in
     if (t) {
@@ -358,8 +359,32 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
           saved = r.length;
           // After a read-back the owner's yes saved it; otherwise Guard's table let it run at once.
           note({ tool: "reminder", result: "done", who: names(r), ...(u!.intent.intent === "confirm" ? { answer: "yes" as const } : { auto: true as const }) });
-        }, { remove, atOnce: level("reminder") === "ALLOW", saved: onFile, said: text });
+        }, {
+          remove,
+          atOnce: level("reminder") === "ALLOW",
+          saved: onFile,
+          said: text,
+          // Removing a saved reminder runs at once only while Guard's table allows it (it has an undo).
+          drop:
+            level("reminder_remove") === "ALLOW"
+              ? (ids) => {
+                  const gone = removeReminders(ids);
+                  removed = gone.length;
+                  note({ tool: "reminder", result: "removed", who: names(gone), auto: true });
+                  return gone;
+                }
+              : undefined,
+          restore: (rows) => {
+            saveReminders(rows);
+            undone = rows.length;
+            note({ tool: "reminder", result: "undone", who: names(rows) });
+          },
+        });
       } catch {
+        if (u!.intent.intent === "reminders") {
+          console.error("remove: failed");
+          return { status: 500, body: { success: false, error: "I couldn't remove the reminders, so they are still saved. Please ask again.", code: "REMOVE_FAILED" } };
+        }
         if (u!.intent.intent === "undo") {
           console.error("undo: failed");
           return { status: 500, body: { success: false, error: "I couldn't take the reminders back, so they are still saved. Please say undo again.", code: "UNDO_FAILED" } };
@@ -391,6 +416,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       saved: saved > 0,
       savedCount: saved,
       undone: undone > 0,
+      removed,
       via: t?.via ?? u!.via,
       notice: notices.join(" ") || null,
       // ERIX: what was read back or done (for its card), and what the page does next.

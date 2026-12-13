@@ -735,9 +735,9 @@ test("follow-ups come from ERIX while it is connected, and Trishar's reminders w
   // A question about the saved reminders is answered from the saved list, never by ERIX's model.
   const claudeCalls = fake.calls.claude;
   const asked = await say(s, "Remove Asha reminder for tomorrow");
-  assert.match(asked.display, /1 saved reminder|1 reminder is saved/);
+  assert.match(asked.display, /Removed 1 reminder|1 reminder removed/, "Trishar's own record: removed at once, as Guard's table says");
   assert.match(asked.display, /Asha Rao, tomorrow/);
-  assert.match(asked.display, /nothing was removed/);
+  assert.equal(asked.removed, 1);
   assert.equal(fake.calls.claude, claudeCalls, "the rules caught it: ERIX's model was not asked");
   fake.script = [{ tool: "trishar_saved_reminders", args: { date: null, remove: false } }];
   const handed = await say(s, "Is anything saved for Ravi?");

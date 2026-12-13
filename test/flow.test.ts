@@ -177,6 +177,38 @@ test("saved reminders: every fact is read from the saved list; a remove request 
   assert.match(unread.display, /couldn't read/, "an unreadable list is never taken as empty");
 });
 
+test("remove by voice: the named person's reminders for that day go at once, the count and day are said, and undo puts them back", () => {
+  const today6pm = "2026-11-28T12:30:00.000Z";
+  let kept: Reminder[] = [
+    { id: "a", customerId: "erix-1", customerName: "Dhanesh", at: today6pm, createdAt: "" },
+    { id: "b", customerId: "erix-1", customerName: "Dhanesh", at: today6pm, createdAt: "" },
+    { id: "c", customerId: "erix-1", customerName: "Dhanesh", at: "2026-11-29T04:30:00.000Z", createdAt: "" },
+    { id: "d", customerId: "c01", customerName: "Ramesh", at: today6pm, createdAt: "" },
+  ];
+  const s: Session = {};
+  const drop = (ids: string[]) => {
+    const gone = kept.filter((r) => ids.includes(r.id));
+    kept = kept.filter((r) => !ids.includes(r.id));
+    return gone;
+  };
+  const restore = (rows: Reminder[]) => kept.push(...rows);
+  const turn = (said: string) =>
+    respond(fast(said, now) ?? rules(said, now), s, now, customers, () => assert.fail("nothing is saved"), {
+      rng: () => 0, saved: [...kept], said, drop, restore, remove: () => assert.fail("a removal is put back, never removed again"),
+    }).display;
+  const ids = () => kept.map((r) => r.id).sort();
+
+  assert.match(turn("Remove Dhanesh reminder for today"), /^Removed 2 reminders: Dhanesh, today .+6:00 pm, twice\. Say undo to bring them back\./);
+  assert.deepEqual(ids(), ["c", "d"], "only Dhanesh's two for today; tomorrow's and Ramesh's stay");
+  assert.match(turn("undo"), /brought back the reminders for Dhanesh/);
+  assert.deepEqual(ids(), ["a", "b", "c", "d"]);
+  assert.match(turn("undo"), /[Nn]othing/, "a second undo does nothing");
+
+  assert.match(turn("remove the reminders for today"), /Nothing was removed\. Tell me whose/, "no name: the list is never emptied");
+  assert.match(turn("Remove Lakshmi reminder for today"), /no saved reminder for Lakshmi/i, "a name with none: said as checked");
+  assert.equal(kept.length, 4);
+});
+
 test("undo: only the last save, once, within five minutes; only a whole phrase, in any of its forms", () => {
   for (const said of [
     "undo", "Undo cheyyi", "undo karo", "undo pannu", "venakki teesuko", "వెనక్కి తీసుకో", "wapas lo", "वापस लो", "take it back",

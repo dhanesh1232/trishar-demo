@@ -26,7 +26,8 @@ export type Session = {
   proposal?: { customers: Customer[]; at: string };
   listed?: string[]; // ids in the last list: who "them" means
   last?: Record<string, number>; // wording used last time, per reply
-  undo?: { ids: string[]; customers: Customer[]; at: number }; // the last save, until undone or UNDO_MS passes
+  // The last save or removal, until undone or UNDO_MS passes. `back` holds the removed rows, which undo puts back.
+  undo?: { ids: string[]; customers: Customer[]; at: number; back?: Reminder[] };
 };
 /** `display` goes on the screen; `speech` goes to the voice. */
 export type Reply = { display: string; speech: string };
@@ -120,6 +121,12 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `There's no saved reminder${f.names ? ` for ${f.names}` : ""}${f.scope ? ` ${f.scope}` : ""}. I checked.`,
     ],
     removeLater: [() => "I can't remove one reminder by name yet, so nothing was removed."],
+    removeWho: [() => "Nothing was removed. Tell me whose reminder to remove, for example: remove Ravi's reminder for tomorrow."],
+    removed: [
+      (f) => `Removed ${f.n === 1 ? "1 reminder" : `${f.count} reminders`}: ${f.when}. Say undo to bring ${f.n === 1 ? "it" : "them"} back.`,
+      (f) => `Done, ${f.n === 1 ? "1 reminder" : `${f.count} reminders`} removed: ${f.when}. Say undo to bring ${f.n === 1 ? "it" : "them"} back.`,
+    ],
+    restored: [(f) => `Okay, brought back the reminders for ${f.names}.`, (f) => `Put back. The reminders for ${f.names} are saved again.`],
     savedUnread: [() => "I couldn't read the saved reminders just now, so I can't tell you. Please ask again."],
     cancelled: [() => "Okay, cancelled. Nothing saved.", () => "No problem. I didn't save anything."],
     ok: [() => "Okay.", () => "Alright."],
@@ -171,6 +178,12 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `${f.names ? `${f.names} కి ` : ""}${f.scope ? `${f.scope} ` : ""}reminder ఏమీ లేదు. చూశాను.`,
     ],
     removeLater: [() => "ఒక్క reminder ని పేరుతో తీసేయడం ఇంకా రాదు. ఏదీ తీసేయలేదు."],
+    removeWho: [() => "ఏదీ తీసేయలేదు. ఎవరి reminder తీసేయాలో చెప్పండి. ఉదాహరణకి: రవి reminder రేపటిది తీసేయి."],
+    removed: [
+      (f) => `${f.n === 1 ? "ఒక reminder" : `${f.count} reminders`} తీసేశాను: ${f.when}. మళ్ళీ కావాలంటే undo అనండి.`,
+      (f) => `Done. ${f.n === 1 ? "ఒక reminder" : `${f.count} reminders`} తీసేశాను: ${f.when}. మళ్ళీ కావాలంటే undo అనండి.`,
+    ],
+    restored: [(f) => `సరే, ${f.names} reminders మళ్ళీ పెట్టాను.`, (f) => `${f.names} reminders మళ్ళీ save చేశాను.`],
     savedUnread: [() => "Save చేసిన reminders ఇప్పుడు చదవలేకపోయాను. మళ్ళీ అడగండి."],
     cancelled: [() => "సరే, cancel చేశాను. ఏదీ save చేయలేదు.", () => "పర్లేదు. ఏమీ save చేయలేదు."],
     ok: [() => "సరే.", () => "ఓకే."],
@@ -344,8 +357,18 @@ export const callEndSaid = (lang: Lang, code: string): string => (CALL_ENDS[code
 // `remove` takes back saved reminders by id; without it nothing can be undone. `atOnce` is Guard's
 // decision for a reminder: save it at once, or read it back and wait for a yes (the default).
 // `saved` is the saved reminders as just read (undefined when they could not be read), and `said`
-// the owner's words, to find whom a question about them names.
-type Options = { rng?: () => number; remove?: (ids: string[]) => void; atOnce?: boolean; saved?: Reminder[]; said?: string };
+// the owner's words, to find whom a question about them names. `drop` removes saved reminders by
+// id and returns the rows removed (given only when Guard's table lets a removal run at once);
+// `restore` saves removed rows again, for undo.
+type Options = {
+  rng?: () => number;
+  remove?: (ids: string[]) => void;
+  atOnce?: boolean;
+  saved?: Reminder[];
+  said?: string;
+  drop?: (ids: string[]) => Reminder[];
+  restore?: (rows: Reminder[]) => void;
+};
 
 // `save` and `remove` must throw on failure: then the proposal or the undo stays and no "Done" is said.
 export function respond(
@@ -354,7 +377,7 @@ export function respond(
   now: Date,
   customers: Customer[],
   save: (reminders: Reminder[]) => void,
-  { rng = Math.random, remove, atOnce = false, saved, said = "" }: Options = {},
+  { rng = Math.random, remove, atOnce = false, saved, said = "", drop, restore }: Options = {},
 ): Reply {
   const lang = it.lang;
   // Never the same wording twice in a row for the same reply.
@@ -423,11 +446,21 @@ export function respond(
 
     case "undo": {
       const last = s.undo;
-      if (!last || now.getTime() - last.at > UNDO_MS || !remove) {
+      if (!last || now.getTime() - last.at > UNDO_MS || !(last.back ? restore : remove)) {
         delete s.undo;
         return say("nothingToUndo");
       }
-      remove(last.ids);
+      if (last.back) {
+        // Undo of a removal: the same rows are saved again.
+        restore!(last.back);
+        delete s.undo;
+        const people = [...new Map(last.back.map((r) => [r.customerId, r])).values()].map((r) => {
+          const c = customers.find((x) => x.id === r.customerId);
+          return { id: r.customerId, name: r.customerName, name_te: c?.name_te ?? r.customerName, phone: "", followUp: false };
+        });
+        return say("restored", people);
+      }
+      remove!(last.ids);
       delete s.undo;
       return say("undone", last.customers);
     }
@@ -461,11 +494,20 @@ export function respond(
             const extra = group.length > names.length ? (lang === "te" ? `, ${group.length} సార్లు` : `, ${group.length === 2 ? "twice" : `${group.length} times`}`) : "";
             return `${join(names)}, ${when(new Date(at), now, lang)}${extra}`;
           }).join("; ");
+        // A removal names someone, so "remove the reminders" alone never empties the whole list.
+        if (it.remove && drop && anyone) {
+          const gone = drop(rows.map((r) => r.id));
+          s.undo = { ids: [], customers: [], at: now.getTime(), back: gone };
+          const w = pick("removed");
+          return { display: w({ ...fill, when: lines(shownWhen) }), speech: w({ ...fill, when: lines(spokenWhen) }) };
+        }
         const w = pick("savedFound");
         reply = { display: w({ ...fill, when: lines(shownWhen) }), speech: w({ ...fill, when: lines(spokenWhen) }) };
       }
       if (!it.remove) return reply;
-      const later = say("removeLater");
+      // Named and nothing matched: the checked "none" already says nothing is there to remove.
+      if (drop && anyone) return reply;
+      const later = say(drop ? "removeWho" : "removeLater");
       return { display: `${reply.display} ${later.display}`, speech: `${reply.speech} ${later.speech}` };
     }
 
