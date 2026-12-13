@@ -1,0 +1,26 @@
+# Cloud Build trigger "trishar-deploy": on every push to the trigger branch, run the tests,
+# then send the code to the trishar VM, where deploy/setup.sh builds the image and restarts.
+# A failed test stops here; a failed image build on the VM keeps the old version running.
+# The VM keeps its own .env; no secret passes through this build.
+steps:
+  - id: test
+    name: node:24-alpine
+    entrypoint: sh
+    args: ["-c", "npm ci --no-audit --no-fund && npm test"]
+
+  # shortcut: the image is built on the VM, not stored in Artifact Registry; move there when we need rollback by tag.
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        tar -czf /tmp/trishar.tar.gz --exclude=.git --exclude=node_modules .
+        ssh_flags="--zone=asia-south1-a --quiet --ssh-key-expire-after=30m"
+        gcloud compute scp /tmp/trishar.tar.gz dhanesh@trishar:trishar.tar.gz $$ssh_flags
+        gcloud compute ssh dhanesh@trishar $$ssh_flags --command='cd trishar && rm -rf src public data && tar -xzf ../trishar.tar.gz && bash deploy/setup.sh'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1200s
