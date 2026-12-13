@@ -1,6 +1,6 @@
 # Browser checks
 
-Run 2026-12-13T07:38:14.480Z in headless Chromium at 375 px against the fake Sarvam and Claude, with fake microphone input. 19/19 pass.
+Run 2026-12-13T08:05:10.417Z in headless Chromium at 375 px against the fake Sarvam and Claude, with fake microphone input. 19/19 pass.
 
 | Case | Result | What happened |
 |---|---|---|
@@ -13,14 +13,14 @@ Run 2026-12-13T07:38:14.480Z in headless Chromium at 375 px against the fake Sar
 | Two minutes of talk: stops at 15 s, still answers | pass | stopped at 15.1 s with a note, then answered |
 | Speech-to-text fails: message + Retry, then Retry works | pass | "The speech service didn't answer. Tap Retry, or type instead.Retry" then Retry answered |
 | Hands-free: talk in the shop shows nothing; “Trishar, …” is answered; off stops the mic | pass | room talk ignored, then "Heard aswhich customers have pending follow-ups?" answered; off sent nothing more |
-| Claude hangs: a filler plays within 0.5 s, then the quick rules answer; no Claude note | pass | filler started 66 ms after sending; the rules answered in 8.4 s with no note |
+| Claude hangs: a filler plays within 0.5 s, then the quick rules answer; no Claude note | pass | filler started 111 ms after sending; the rules answered in 8.5 s with no note |
 | Voice reply fails: text stays, Try voice again works | pass | text shown, voice note with button; second try played |
 | Autoplay refused (iOS rule, simulated): Play reply button, one tap plays | pass | play was refused, the button appeared, one tap played it |
 | Double tap on a quick reply sends one turn; a reminder saves at once, once; Undo takes it back | pass | double tap sent 1 turn; a yes after it: "Nothing is waiting for a yes. Ask me about pending follow-ups first."; 5 saved, then Undo left 0 |
 | Phone: follow-ups and reminders open as a bottom sheet; Escape closes it | pass | 5 follow-ups with last 4 digits only; Escape closed it |
 | Masked phone stays on one line at 320, 375, 1024 and 1440 px | pass | all 5 masked numbers on one line at 320, 375, 1024, 1440 px |
 | Reset demo (from the phone's sheet): asks first, then reminders are cleared | pass | asked "Reset the demo?", then 0 saved reminders after the reload |
-| Reload keeps this tab's conversation; a new tab starts its own; Session history shows it | pass | reload kept "Which customers have pending follow-ups?"; a new tab started empty; the history page shows the session |
+| Reload keeps this tab's conversation; New chat and a new tab start their own; Session history shows it | pass | reload kept "Which customers have pending follow-ups?"; a new tab started empty; the history page shows the session |
 | Starting up: the page says Getting ready and its buttons wait until the server is warm | pass | "Getting ready…" with buttons waiting, then ready 2.8 s later |
 | Keys never reach the browser (page, scripts, every response) | pass | 19 responses checked, no key |
 

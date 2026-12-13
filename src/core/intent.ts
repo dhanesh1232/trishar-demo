@@ -40,8 +40,8 @@ export const negative = (text: string) => NEG.test(norm(text)) || /pampaku|pampo
 // word and mean something else.
 const YES = new Set("yes yeah yep ok okay sure haan ha avunu avnu sare save confirm pettu send pampu pampandi pampinchu cheyyi cheyyandi go do done proceed fine alright correct parledu alaage alage అవును అవునండి సరే ఓకే హా యెస్ సేవ్ పెట్టు పంపు పంపండి పంపించు చేయి చెయ్యి చేయండి పర్లేదు అలాగే".split(" "));
 const YES_FILLER = new Set(["it", "please", "boss", "andi"]);
-// Words that only carry a yes along: "make it okay like that", "go ahead and do it right away".
-const ALONG = new Set(["ahead", "make", "like", "that", "this", "just", "then", "now", "and", "the", "same", "way", "right", "away"]);
+// Words that only carry a yes along: "make it okay like that", "go ahead and do it right away", "yes, make a call".
+const ALONG = new Set(["ahead", "make", "like", "that", "this", "just", "then", "now", "and", "the", "a", "an", "same", "way", "right", "away", "place"]);
 // The action's own word is a yes only for the action that waits: "ok call" for a call, never for a WhatsApp.
 const ACTION_YES: Record<string, string[]> = {
   call: ["call", "kaal", "కాల్"],
@@ -85,7 +85,8 @@ const NEUTRAL = /^(ok|okay|yes|yeah|yep|no|nope|sure|save|cancel|done|undo|haan|
 // nothing. A phrase is undo when it holds an undo word (or "take … back") and every other word is
 // a filler: "please undo it", "make it undo", "undo karo please", "venakki teesuko". A name, a day or
 // a "don't" is not a filler, so "undo the reminder for Ravi" stays a request. Claude reads other languages.
-const UNDO_WORDS = new Set("undo venakki వెనక్కి wapas vapas वापस".split(" "));
+// "Andu", "undu": how speech-to-text wrote a spoken "undo" (13 Dec 2026, "Trishar Andu. Andu.").
+const UNDO_WORDS = new Set("undo andu undu undoo andoo అండు అన్డు అన్డూ venakki వెనక్కి wapas vapas वापस".split(" "));
 const UNDO_FILLER = new Set(
   "ok okay yeah yes hey oh sorry actually trishar trisha please pls plz it that this make do just the last one now can you could take back reminder reminders save saved boss sir andi ji cheyyi cheyyandi cheyyu karo kar kardo pannu pannunga lo le teesuko teesko tiskondi teesukondi తీసుకో తీసుకోండి చేయి చేయండి लो ले करो कर दो".split(" "),
 );

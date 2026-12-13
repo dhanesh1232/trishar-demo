@@ -4,6 +4,8 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { getCookie } from "hono/cookie";
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { keepTurn, record, recent, sessionId, sessionList, turnsOf, type Did } from "./core/memory.ts";
 import { claudeDown, claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
@@ -140,7 +142,19 @@ function local(c: Context): boolean {
     !c.req.header("forwarded")
   );
 }
-const erixOpen = (c: Context) => ERIX_REMOTE || local(c);
+// The owner on the hosted site: past the passcode gate (deploy/Caddyfile), which gives the browser the
+// trishar_gate cookie. The app checks that cookie itself too, so a proxy mistake never opens the owner's
+// pages. Unset (the laptop), only a request from this machine is the owner.
+const GATE = process.env.TRISHAR_GATE_TOKEN ?? "";
+const PUBLIC_URL = (process.env.TRISHAR_PUBLIC_URL ?? "").replace(/\/+$/, ""); // e.g. https://trishar.ecodrix.com
+function gated(c: Context): boolean {
+  if (GATE.length < 32) return false; // never a short or missing token
+  const got = Buffer.from(getCookie(c, "trishar_gate") ?? "");
+  const want = Buffer.from(GATE);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+const owner = (c: Context) => local(c) || gated(c);
+const erixOpen = (c: Context) => ERIX_REMOTE || owner(c);
 
 const app = new Hono();
 
@@ -191,7 +205,7 @@ app.get("/api/pending", async (c) => {
 // from the seed. The spend total stays, so a reset never lifts the daily cap. The session
 // header keeps other sites' forms from triggering it. Laptop only: another device on the Wi-Fi never deletes.
 app.post("/api/reset", (c) => {
-  if (!local(c)) return fail(c, 403, "Reset works only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  if (!owner(c)) return fail(c, 403, "Reset is only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", "LOCAL_ONLY");
   if (!/^[0-9a-f]{32}$/.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
   if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
   try {
@@ -210,7 +224,7 @@ app.post("/api/reset", (c) => {
 
 // Saved reminders, oldest first. Laptop only: they hold customer names, and the phone on the Wi-Fi is another device.
 app.get("/api/reminders", (c) => {
-  if (!local(c)) return fail(c, 403, "Saved reminders show only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  if (!owner(c)) return fail(c, 403, "Saved reminders show only to the owner: on the laptop that runs Trishar, or signed in with the passcode.", "LOCAL_ONLY");
   try {
     return c.json({ success: true, reminders: loadReminders() });
   } catch {
@@ -652,9 +666,16 @@ app.get("/api/connections/erix", async (c) => {
 // sites' forms from starting or ending a connection.
 app.post("/api/connections/erix/:action{connect|disconnect}", (c) => {
   if (!SID.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
-  if (!erixOpen(c)) return fail(c, 403, "ERIX can be connected only on the computer that runs Trishar.", "LOCAL_ONLY");
+  if (!erixOpen(c)) return fail(c, 403, "ERIX is only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", "LOCAL_ONLY");
   if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
-  if (c.req.param("action") === "connect") return c.json({ success: true, url: erix.connect(`http://127.0.0.1:${listenPort}/erix/callback`) });
+  if (c.req.param("action") === "connect") {
+    // ERIX sends the owner back to the address the sign-in started from: the hosted site's own address for
+    // a browser past the passcode gate (it must be registered in ERIX character for character), else the
+    // laptop's loopback, as before (a tunnel opened by TRISHAR_ERIX_REMOTE still comes back to the laptop).
+    if (local(c) || !gated(c)) return c.json({ success: true, url: erix.connect(`http://127.0.0.1:${listenPort}/erix/callback`) });
+    if (!PUBLIC_URL) return fail(c, 409, "ERIX can't connect here yet: TRISHAR_PUBLIC_URL is not set on this server.", "NO_PUBLIC_URL");
+    return c.json({ success: true, url: erix.connect(`${PUBLIC_URL}/erix/callback`) });
+  }
   erix.disconnect();
   for (const s of sessions.values()) delete s.erix; // nothing read back before can be confirmed after
   record(ACTIVITY, "Disconnect (button)", { tool: "disconnect", result: "done" }, new Date());
@@ -681,7 +702,7 @@ app.get("/api/erix/call", async (c) => {
   c.header("cache-control", "no-store");
   const sid = c.req.header("x-session") ?? "";
   if (!SID.test(sid)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
-  if (!erixOpen(c)) return fail(c, 403, "ERIX works only on the computer that runs Trishar.", "LOCAL_ONLY");
+  if (!erixOpen(c)) return fail(c, 403, "ERIX is only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", "LOCAL_ONLY");
   const s = sessions.get(sid);
   if (!s?.erix?.call) return fail(c, 404, "No call is being followed.", "NO_CALL");
   const now = new Date();
@@ -710,7 +731,7 @@ app.get("/api/erix/call", async (c) => {
 });
 
 // ERIX sends the browser back here after the owner pressed Allow or Deny. Whatever
-// TRISHAR_ERIX_REMOTE says, only a request from this machine itself is accepted.
+// TRISHAR_ERIX_REMOTE says, only the owner is accepted: this machine, or past the passcode gate.
 const notice = (text: string, ok: boolean) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trishar and ERIX</title>
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;font:16px/1.5 Inter,system-ui,sans-serif;background:#f6f6f3;color:#15201c}main{max-width:420px;margin:24px;padding:24px;background:#fff;border-radius:14px;box-shadow:0 1px 2px rgb(15 23 20/6%),0 6px 16px rgb(15 23 20/8%)}b{display:block;margin-bottom:8px;color:${ok ? "#1d7a45" : "#b42318"}}a{display:inline-block;margin-top:16px;color:#0a7768}@media(prefers-color-scheme:dark){body{background:#0f1412;color:#e9eeeb}main{background:#171d1b}b{color:${ok ? "#4cc583" : "#ff8a80"}}a{color:#2bb39f}}</style>
 <main><b>${ok ? "ERIX connected ✓" : "ERIX is not connected"}</b>${text}<br><a href="/">Back to Trishar</a></main>${
@@ -720,7 +741,7 @@ const notice = (text: string, ok: boolean) => `<!doctype html><html lang="en"><m
 app.get("/erix/callback", async (c) => {
   c.header("cache-control", "no-store");
   c.header("referrer-policy", "no-referrer");
-  if (!local(c)) return c.html(notice("Open this on the computer that runs Trishar.", false), 403);
+  if (!owner(c)) return c.html(notice("Open this on the laptop that runs Trishar, or sign in with the passcode first.", false), 403);
   try {
     await erix.finish(new URL(c.req.url).searchParams);
     record(ACTIVITY, "Connect ERIX", { tool: "connect", result: "done" }, new Date());
@@ -772,7 +793,7 @@ const historyHeaders = (c: Context) => {
   c.header("referrer-policy", "no-referrer");
 };
 app.get("/api/sessions", (c) => {
-  if (!local(c)) return fail(c, 403, "Session history opens only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  if (!owner(c)) return fail(c, 403, "Session history is only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", "LOCAL_ONLY");
   historyHeaders(c);
   try {
     return c.json({ success: true, sessions: sessionList(HISTORY) });
@@ -782,7 +803,7 @@ app.get("/api/sessions", (c) => {
   }
 });
 app.get("/api/sessions/:id", (c) => {
-  if (!local(c)) return fail(c, 403, "Session history opens only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  if (!owner(c)) return fail(c, 403, "Session history is only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", "LOCAL_ONLY");
   historyHeaders(c);
   let turns;
   try {
@@ -796,7 +817,7 @@ app.get("/api/sessions/:id", (c) => {
 });
 // The history page: the list at /sessions, one session at /sessions/<id>. The page reads its data from the routes above.
 const sessionsPage = (c: Context) => {
-  if (!local(c)) return c.text("Session history opens only on the laptop that runs Trishar.", 403);
+  if (!owner(c)) return c.text("Session history is only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", 403);
   historyHeaders(c);
   return c.html(readFileSync("public/sessions.html", "utf8"));
 };
@@ -805,7 +826,7 @@ app.get("/sessions/:id", sessionsPage);
 // Connected apps: ERIX's connection, what the owner allowed in it, and what Trishar did, in English.
 // Laptop only, like the data it reads.
 app.get("/apps", (c) => {
-  if (!local(c)) return c.text("Connected apps open only on the laptop that runs Trishar.", 403);
+  if (!owner(c)) return c.text("Connected apps are only for the owner: on the laptop that runs Trishar, or signed in with the passcode.", 403);
   historyHeaders(c);
   return c.html(readFileSync("public/apps.html", "utf8"));
 });
@@ -820,6 +841,7 @@ serve({ fetch: app.fetch, port: PORT, hostname: "0.0.0.0" }, (info) => {
   console.log(`Trishar on http://localhost:${info.port}`);
   console.log(`erix: ${erix.status()} (${erix.apiBase})`);
   if (ERIX_REMOTE) console.warn("erix: TRISHAR_ERIX_REMOTE=true, so anyone who can open this page through a tunnel can use the ERIX connection");
+  if (GATE) console.log(`owner: this laptop, or a browser past the passcode gate${GATE.length < 32 ? " (TRISHAR_GATE_TOKEN is too short, so only this laptop)" : ""}; ERIX returns to ${PUBLIC_URL ? `${PUBLIC_URL}/erix/callback` : "this laptop only (TRISHAR_PUBLIC_URL not set)"}`);
   console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
   if (voiceOn) console.log(`voice backups: ${BACKUPS.map((b) => b.name).join(", ") || "none (CARTESIA_API_KEY and ELEVENLABS_API_KEY are not set)"}`);
   if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");

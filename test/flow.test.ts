@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { afterWake, clock, fast, neutral, rules } from "../src/core/intent.ts";
+import { afterWake, clock, fast, neutral, plainYes, rules } from "../src/core/intent.ts";
 import { istDate, respond, switchFor, type Customer, type Intent, type Reminder, type Session } from "../src/core/flow.ts";
 import { level, LEVELS } from "../src/core/guard.ts";
 import { oneWord, spokenWhen } from "../src/core/mouth.ts";
@@ -73,6 +73,23 @@ test("the voice says ERIX and ECODrIx as one word, never letter by letter", () =
   assert.equal(oneWord("ERIX is already connected. ECODrIx made it.", "en"), "Erix is already connected. Ecodrix made it.");
   assert.equal(oneWord("ERIX connect చేయండి", "te"), "ఎరిక్స్ connect చేయండి");
   assert.equal(oneWord("Erixon and PERIX stay", "en"), "Erixon and PERIX stay", "only the whole name");
+});
+
+test("undo as speech-to-text writes it ('Andu') is an undo; 'andu' inside a request is not", () => {
+  for (const said of ["Andu", "Trishar Andu. Andu.", "Andu. Trisha Andu.", "undu please"]) {
+    assert.equal(rules(said, now).intent, "undo", said);
+  }
+  assert.notEqual(rules("andulo Ravi reminder undaa", now).intent, "undo");
+});
+
+test("'Yes, make a call' is a yes to a call read-back, and only to a call", () => {
+  // 13 Dec 2026, 11:26: each of these was answered "Please say yes or no".
+  for (const said of ["Yes, make a call", "Yes. Yes, make a call.", "Make a call, yes.", "Yes, call.", "Okay, place the call"]) {
+    assert.equal(plainYes(said, "call"), true, said);
+  }
+  assert.equal(plainYes("Yes, make a call", "whatsapp"), false, "a call word is not a yes to a WhatsApp");
+  assert.equal(plainYes("Yes, send a message", "whatsapp"), true);
+  assert.equal(plainYes("Yes, make a call to Asha", "call"), false, "another name is a new wish, not a yes");
 });
 
 test("a permission that is off is named as the ERIX card names it", () => {

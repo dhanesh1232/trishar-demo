@@ -368,7 +368,7 @@ await check("Reset demo (from the phone's sheet): asks first, then reminders are
   }
 });
 
-await check("Reload keeps this tab's conversation; a new tab starts its own; Session history shows it", async () => {
+await check("Reload keeps this tab's conversation; New chat and a new tab start their own; Session history shows it", async () => {
   const { browser, page } = await open();
   try {
     await typeIn(page, "Which customers have pending follow-ups?");
@@ -378,6 +378,13 @@ await check("Reload keeps this tab's conversation; a new tab starts its own; Ses
     const said = await page.locator("#log li.me").first().textContent();
     must(said === "Which customers have pending follow-ups?", `after reload: ${said}`);
     must(await page.locator("#empty").isHidden(), "the empty screen shows over the conversation");
+    // New chat: the same tab starts an empty conversation under a new session key.
+    const key = () => page.evaluate(() => sessionStorage.getItem("trishar.session"));
+    const before = await key();
+    await Promise.all([page.waitForEvent("load"), page.click("#newchat")]);
+    await page.waitForFunction(() => !(document.getElementById("send") as HTMLButtonElement).disabled, null, { timeout: 15_000 });
+    must((await page.locator("#log li.me").count()) === 0, "New chat kept the old conversation");
+    must((await key()) !== before, "New chat kept the old session key");
     const tab = await page.context().newPage();
     await tab.goto(app.url);
     await tab.waitForFunction(() => !(document.getElementById("send") as HTMLButtonElement).disabled, null, { timeout: 15_000 });

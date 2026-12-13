@@ -93,6 +93,9 @@
     .pages a:hover { background: var(--surface-2); color: var(--text); }
     .pages a[aria-current="page"] { background: var(--surface-2); color: var(--text); }
     .pages a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #newchat { flex: none; margin-left: auto; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: .875rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+    #newchat:hover { border-color: var(--accent); }
+    #newchat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     /* Hands-free switch: on, Trishar listens all the time and acts only after its name. */
     #handsfree {
       margin-left: auto; flex: none; white-space: nowrap; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 20px;
@@ -289,6 +292,26 @@
     .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px; }
     .sheet-head h2 { margin: 0; font-size: 1.0625rem; }
     #side.in-sheet { display: flex; flex-direction: column; gap: 16px; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
+
+    /* Polish (13 Dec 2026): calmer surfaces, one accent, thin scrollbars. Looks only: layout and ids stay. */
+    * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-button { display: none; }
+    .top { border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 4px; }
+    .brand i { background: var(--accent); }
+    .brand i::after { background: var(--accent-ink); }
+    .pages a[aria-current="page"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); }
+    .me { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border-radius: 18px 18px 6px 18px; }
+    .bot { box-shadow: none; border: 1px solid var(--line); border-radius: 6px 18px 18px 18px; }
+    .card { box-shadow: none; border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
+    #chips button { border-radius: 20px; box-shadow: none; }
+    #form { height: 52px; border-radius: 26px; padding-left: 20px; }
+    #form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+    #send { border-radius: 50%; }
+    .side-foot a, .side-foot button { text-decoration: none; font-weight: 600; }
+    .side-foot a:hover, .side-foot button:hover { color: var(--text); }
   </style>
 </head>
 <body data-state="">
@@ -303,6 +326,7 @@
           <a href="/sessions">History</a>
           <a href="/voices">Voices</a>
           <a href="/apps">Connected apps</a>
+          <button type="button" id="newchat">+ New chat</button>
         </nav>
       </header>
       <div id="banners" role="status"></div>
@@ -353,7 +377,7 @@
       </section>
       <section class="card">
         <h2>Pending follow-ups <span class="badge" id="pcount">0</span><span class="pill connected" id="psource" hidden>From ERIX</span></h2>
-        <p class="empty" id="psample" hidden>Sample customers. ERIX connects only on the owner's laptop.</p>
+        <p class="empty" id="psample" hidden>Sample customers. Connect ERIX to see your own leads.</p>
         <ul id="pending"></ul>
       </section>
       <section class="card">
@@ -1097,6 +1121,15 @@
     sheet.addEventListener("click", (e) => e.target === sheet && sheet.close());
     $("sheet-close").onclick = () => sheet.close();
     matchMedia("(min-width: 1024px)").addEventListener("change", (e) => e.matches && sheet.open && sheet.close());
+
+    // A new conversation in this tab: a new session key, so the page starts empty. The old one stays in
+    // History, and saved reminders stay as they are. Not while a turn is on its way.
+    $("newchat").onclick = () => {
+      if (busy) return;
+      stopSpeaking();
+      sessionStorage.removeItem(SID_KEY);
+      location.reload();
+    };
 
     // Starts the demo again: the server clears saved reminders, then the page starts fresh.
     $("reset").onclick = async () => {
