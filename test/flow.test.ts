@@ -177,6 +177,27 @@ test("saved reminders: every fact is read from the saved list; a remove request 
   assert.match(unread.display, /couldn't read/, "an unreadable list is never taken as empty");
 });
 
+test("set reminder by name: only that person; a name that matches nobody saves nothing; the same time is never saved twice", () => {
+  const saveFor = (said: string, saved: Reminder[] = []) => {
+    let rows: Reminder[] = [];
+    const reply = respond(rules(said, now), {}, now, customers, (r) => (rows = r), { atOnce: true, rng: () => 0, said, saved });
+    return { names: rows.map((r) => r.customerName), display: reply.display, rows };
+  };
+  // As heard in the founder's test: this saved for five other customers and not for Ravi.
+  const ravi = saveFor("Set reminder for Ravi tomorrow at 10 am");
+  assert.deepEqual(ravi.names, ["Ravi"]);
+  assert.match(ravi.display, /Ravi, tomorrow .+10:00 am/);
+  assert.deepEqual(saveFor("Ravi ki repu 10 gantalaki reminder pettu").names, ["Ravi"]);
+  assert.deepEqual(saveFor("రవి కి రేపు 10 గంటలకి reminder పెట్టు").names, ["Ravi"]);
+  const nobody = saveFor("Set reminder for Dhanesh tomorrow at 10 am");
+  assert.deepEqual(nobody.names, [], "a name that matches no customer saves nothing, never everyone");
+  assert.match(nobody.display, /couldn't find Dhanesh/);
+  assert.equal(saveFor("Set reminder for them tomorrow at 10 am").names.length, 5, "no name: everyone due, as before");
+  const again = saveFor("Set reminder for Ravi tomorrow at 10 am", ravi.rows);
+  assert.deepEqual(again.names, [], "already saved: not saved twice");
+  assert.match(again.display, /^Ravi already has a reminder tomorrow .+10:00 am\. Nothing new was saved\./);
+});
+
 test("remove by voice: the named person's reminders for that day go at once, the count and day are said, and undo puts them back", () => {
   const today6pm = "2026-11-28T12:30:00.000Z";
   let kept: Reminder[] = [

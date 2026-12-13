@@ -203,7 +203,8 @@ test("side panel and cards: pending shows only a phone's last 4 digits; a saved 
   assert.ok(pending.every((p: { phoneLast4: string }) => /^\d{4}$/.test(p.phoneLast4)));
   for (const { phone } of all) assert.ok(!body.includes(phone.slice(-10, -4)), "no more of a phone than its last 4 digits");
 
-  const done = await (await say(app.url, sid(), "Set reminder for them tomorrow at 10 am")).text();
+  // Its own time: the same people at the same time are never saved twice, and other tests saved 10 am.
+  const done = await (await say(app.url, sid(), "Set reminder for them tomorrow at 9 am")).text();
   for (const { phone } of all) assert.ok(!done.includes(phone.slice(-10, -4)), "the saved reply carries no phone number");
   assert.equal(JSON.parse(done).plan, null);
   assert.equal(JSON.parse(done).savedCount, 5);
@@ -337,7 +338,8 @@ test("undo by voice: the last save is taken off the disk, the page is told, and 
   const count = async () => (await (await fetch(`${app.url}/api/reminders`)).json()).reminders.length;
   await say(app.url, s, "Set reminder for them tomorrow at 10 am");
   const before = await count();
-  const done = await final(await say(app.url, s, "Set reminder for them tomorrow at 10 am"));
+  // A second save at another time: the same time again is not saved twice.
+  const done = await final(await say(app.url, s, "Set reminder for them tomorrow at 11 am"));
   assert.match(done.display, /undo/i, "the owner is told how to take it back");
   assert.ok((await count()) > before);
   const undone = await final(await say(app.url, s, "undo"));

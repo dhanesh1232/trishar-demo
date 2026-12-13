@@ -106,6 +106,8 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `Done. A reminder for ${f.names}, ${f.when}. Say undo to take it back.`,
       (f) => `Saved. I'll remind you about ${f.names}, ${f.when}. Say undo to take it back.`,
     ],
+    alreadySaved: [(f) => `${f.names} already ${f.n === 1 ? "has" : "have"} a reminder ${f.when}. Nothing new was saved.`],
+    whoUnknown: [(f) => `I couldn't find ${f.names} in your customers, so nothing was saved. Please say the name again.`],
     undone: [
       (f) => `Okay, taken back. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} removed.`,
       (f) => `Taken back. No reminder for ${f.names}.`,
@@ -167,6 +169,8 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `Done. ${f.names} కి, ${f.when} reminder పెట్టాను. వెనక్కి కావాలంటే undo అనండి.`,
       (f) => `${f.when}, ${f.names} గురించి గుర్తు చేస్తాను. Save చేశాను. వెనక్కి కావాలంటే undo అనండి.`,
     ],
+    alreadySaved: [(f) => `${f.names} కి ${f.when} reminder ఇప్పటికే ఉంది. కొత్తది ఏదీ save చేయలేదు.`],
+    whoUnknown: [(f) => `${f.names} మీ customers లో కనిపించలేదు, అందుకే ఏదీ save చేయలేదు. పేరు మళ్ళీ చెప్పండి.`],
     undone: [(f) => `సరే, వెనక్కి తీసుకున్నాను. ${f.count} reminders తీసేశాను.`, (f) => `వెనక్కి తీసుకున్నాను. ${f.names} కి reminder లేదు.`],
     nothingToUndo: [() => "ఇప్పుడు వెనక్కి తీసుకోవడానికి ఏమీ లేదు.", () => "Undo చేయడానికి ఏమీ లేదు."],
     savedFound: [
@@ -354,6 +358,19 @@ export function callEnd(codes: unknown[]): { code: string; unknown: string } {
 }
 export const callEndSaid = (lang: Lang, code: string): string => (CALL_ENDS[code] ?? CALL_ENDS.failed)[lang === "te" ? 1 : 0];
 
+// Words heard where a name goes ("for them", "repu ki") that are not names.
+const NOT_NAMES = new Set(
+  ("them all everyone everybody those these the this that my our me us him her his it today tomorrow tonight morning evening " +
+    "afternoon night noon lunch pending follow followups customers customer people leads lead reminder reminders " +
+    "andari andariki andaru vaalla valla vaallaki vallaki repu eeroju ellundi ganta gantala gantalaki udayam sayantram madhyahnam ratri " +
+    "వాళ్ళ వాళ్ళకి అందరి అందరికీ రేపు ఈరోజు గంటల").split(" "),
+);
+/** Words heard where a name goes: "for Dhanesh", "call Dhanesh", "Dhanesh ki". */
+export const nameSaid = (said: string): string[] =>
+  [...said.normalize("NFC").matchAll(/\b(?:for|call|about)\s+([a-z]{3,})|([\p{L}\p{M}]{3,})\s+(?:ki|ku|కి|కు)(?![\p{L}\p{M}])/giu)]
+    .map((m) => m[1] ?? m[2])
+    .filter((w) => !NOT_NAMES.has(w.toLowerCase()));
+
 // `remove` takes back saved reminders by id; without it nothing can be undone. `atOnce` is Guard's
 // decision for a reminder: save it at once, or read it back and wait for a yes (the default).
 // `saved` is the saved reminders as just read (undefined when they could not be read), and `said`
@@ -409,6 +426,10 @@ export function respond(
     s.undo = { ids: rows.map((r) => r.id), customers: chosen, at: now.getTime() };
     return say(key, chosen, new Date(at));
   };
+  // Customers the owner named: a whole word of the name (3+ letters), or the Telugu name.
+  const words = new Set(said.toLowerCase().normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean));
+  const heard = (name: string) => name.toLowerCase().split(/\s+/).some((w) => w.length >= 3 && words.has(w));
+  const meant = customers.filter((c) => heard(c.name) || (c.name_te !== c.name && c.name_te.length > 1 && said.normalize("NFC").includes(c.name_te)));
 
   switch (it.intent) {
     case "list_pending": {
@@ -422,16 +443,23 @@ export function respond(
 
     case "set_reminder": {
       delete s.proposal;
-      // "Them" is whoever the last list named; before any list, everyone due.
-      const targets = s.listed ? due.filter((c) => s.listed!.includes(c.id)) : due;
+      // A name picks only that person. A name that matches no customer saves nothing, never everyone.
+      const unknown = meant.length ? undefined : nameSaid(said)[0];
+      if (unknown) return say("whoUnknown", [{ id: "", name: unknown, name_te: unknown, phone: "", followUp: false }]);
+      // Otherwise "them" is whoever the last list named; before any list, everyone due.
+      const targets = meant.length ? meant : s.listed ? due.filter((c) => s.listed!.includes(c.id)) : due;
       if (!targets.length) return say(s.listed ? "nobodyListed" : "nonePending");
       const at = it.date && it.time ? istInstant(it.date, it.time) : null;
       if (!at) return say("askWhen");
       if (at <= now) return say("past");
+      // The same person at the same time is never saved twice.
+      const iso = at.toISOString();
+      const fresh = targets.filter((c) => !saved?.some((r) => r.customerId === c.id && r.at === iso));
+      if (!fresh.length) return say("alreadySaved", targets, at);
       // The reply names who and when, because nothing was read back before the save.
-      if (atOnce) return saveNow(targets, at.toISOString(), "savedNow");
-      s.proposal = { customers: targets, at: at.toISOString() };
-      return say("readBack", targets, at);
+      if (atOnce) return saveNow(fresh, iso, "savedNow");
+      s.proposal = { customers: fresh, at: iso };
+      return say("readBack", fresh, at);
     }
 
     case "confirm": {
@@ -468,9 +496,6 @@ export function respond(
     case "reminders": {
       // Every fact here is read from the saved list just now; nothing unread is ever said.
       if (!saved) return say("savedUnread");
-      const words = new Set(said.toLowerCase().normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean));
-      const heard = (name: string) => name.toLowerCase().split(/\s+/).some((w) => w.length >= 3 && words.has(w));
-      const meant = customers.filter((c) => heard(c.name) || (c.name_te !== c.name && c.name_te.length > 1 && said.normalize("NFC").includes(c.name_te)));
       const named = saved.filter((r) => heard(r.customerName) || meant.some((c) => c.id === r.customerId));
       const anyone = meant.length > 0 || named.length > 0;
       const rows = (anyone ? named : saved)

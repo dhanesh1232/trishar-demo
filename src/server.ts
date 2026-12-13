@@ -346,8 +346,9 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
           note({ tool: "reminder", result: "undone", who: names(gone) });
         };
         // A question about saved reminders is answered from the list read now; unreadable means "can't tell".
+        // A new reminder is checked against it, so the same person and time is not saved twice.
         let onFile: Reminder[] | undefined;
-        if (u!.intent.intent === "reminders") {
+        if (u!.intent.intent === "reminders" || u!.intent.intent === "set_reminder") {
           try {
             onFile = loadReminders();
           } catch {
