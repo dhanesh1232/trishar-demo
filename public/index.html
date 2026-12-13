@@ -93,6 +93,9 @@
     .pages a:hover { background: var(--surface-2); color: var(--text); }
     .pages a[aria-current="page"] { background: var(--surface-2); color: var(--text); }
     .pages a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #newchat { flex: none; margin-left: auto; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: .875rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+    #newchat:hover { border-color: var(--accent); }
+    #newchat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     /* Hands-free switch: on, Trishar listens all the time and acts only after its name. */
     #handsfree {
       margin-left: auto; flex: none; white-space: nowrap; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 20px;
@@ -303,6 +306,7 @@
           <a href="/sessions">History</a>
           <a href="/voices">Voices</a>
           <a href="/apps">Connected apps</a>
+          <button type="button" id="newchat">+ New chat</button>
         </nav>
       </header>
       <div id="banners" role="status"></div>
@@ -1097,6 +1101,15 @@
     sheet.addEventListener("click", (e) => e.target === sheet && sheet.close());
     $("sheet-close").onclick = () => sheet.close();
     matchMedia("(min-width: 1024px)").addEventListener("change", (e) => e.matches && sheet.open && sheet.close());
+
+    // A new conversation in this tab: a new session key, so the page starts empty. The old one stays in
+    // History, and saved reminders stay as they are. Not while a turn is on its way.
+    $("newchat").onclick = () => {
+      if (busy) return;
+      stopSpeaking();
+      sessionStorage.removeItem(SID_KEY);
+      location.reload();
+    };
 
     // Starts the demo again: the server clears saved reminders, then the page starts fresh.
     $("reset").onclick = async () => {
