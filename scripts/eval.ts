@@ -3,7 +3,8 @@
 //   docker compose run --rm -v ./scripts:/app/scripts -v ./eval:/app/eval trishar node scripts/eval.ts
 // Writes eval/results.md. Claude costs well under ₹1 a run.
 import { readFileSync, writeFileSync } from "node:fs";
-import { askClaude, claudeOn, rules, understand } from "../src/core/intent.ts";
+import { claudeOn } from "../src/ai/claude.ts";
+import { askClaude, rules, understand } from "../src/core/intent.ts";
 import { IN_RANGE, istDate, respond, type Customer, type Intent, type Session } from "../src/core/flow.ts";
 import { spokenWhen } from "../src/core/mouth.ts";
 import { checkIntent, load, type Utterance } from "./check.ts";

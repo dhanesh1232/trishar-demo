@@ -115,9 +115,10 @@ For a local ERIX, set `ERIX_API_BASE` to its API address (`http://127.0.0.1:4000
 ## Files
 
 - `src/server.ts`: Hono server for the pages and the API (`/api/turn`, `/api/speech/:id`, `/api/filler/:lang/:i`, `/api/status`, `/api/pending`, `/api/reminders`, `/api/voice-sample`). Filler sounds are made at start in the voice in use and kept in `store/`.
-- `src/core/flow.ts`: the conversation, and every reply as a screen line and a speech line. Reminders are saved only after a yes.
+- `src/core/flow.ts`: the conversation, and every reply as a screen line and a speech line. Reminders save at once, and "undo" takes the last save back.
 - `src/core/mouth.ts`: when a reminder fires, as the screen shows it and as the voice says it.
-- `src/core/intent.ts`: keyword rules for clear phrases, Claude for the rest.
+- `src/core/intent.ts`: keyword rules for clear phrases; anything else goes to Claude.
+- `src/ai/claude.ts`: every Claude call and prompt (intent, the ERIX conversation, refusal reading, Telugu names), each with a time limit and a soft failure.
 - `src/ai/sarvam.ts`: Sarvam speech. Saaras v4 speech-to-text (auto-detect, plain transcription) and Bulbul text-to-speech (MP3, 24 kHz, pace 1.0, `enable_preprocessing` on).
 - `src/app/limits.ts`: per-visitor rate limit and the daily spend cap.
 - `src/connectors/base.ts`, `src/connectors/erix.ts`: the small connector interface, and ERIX behind it (sign-in with PKCE, token storage and renewal, the MCP client).

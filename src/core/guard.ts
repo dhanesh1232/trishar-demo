@@ -3,7 +3,8 @@
 // changes something runs only after the owner's own yes in this session. The model proposes
 // tools and words; this file decides what happens.
 import type { Did } from "./memory.ts";
-import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, plainNo, plainYes, REMINDER_TOOL, rules, SAVED_TOOL } from "./intent.ts";
+import { erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, REMINDER_TOOL, SAVED_TOOL } from "../ai/claude.ts";
+import { askClaude, negative, plainNo, plainYes, rules } from "./intent.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "../connectors/base.ts";
 import { callEndSaid, erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
 import { callResult, names, people, read, tells, type CallEnded } from "./mark.ts";

@@ -2,7 +2,8 @@
 // is ERIX connected, to which workspace, what Trishar may do there, how long the sign-in
 // lasts, and whether the voice and understanding services answer. Nothing here sends,
 // calls or changes anything, and no token is part of the result.
-import { askClaude, claudeOn } from "../core/intent.ts";
+import { claudeOn } from "../ai/claude.ts";
+import { askClaude } from "../core/intent.ts";
 import { AppError, ReconnectError, Refused } from "../connectors/base.ts";
 import type { ErixConnector } from "../connectors/erix.ts";
 import { knows } from "../core/guard.ts";
