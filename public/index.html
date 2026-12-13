@@ -946,6 +946,8 @@
         return bubble("err", "The microphone needs https or localhost. Please type instead.");
       }
       opening = true; // the mic opens asynchronously: no second take meanwhile
+      // Open the line to the speech service while the owner speaks; a failure here changes nothing.
+      api("/api/warm", { method: "POST", headers: { "x-session": sid } }).catch(() => {});
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });

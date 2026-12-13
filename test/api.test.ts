@@ -257,6 +257,24 @@ test("sessions: each keeps its own conversation, a reload gets it back, and the 
   assert.equal((await fetch(`${app.url}/api/history`)).status, 400, "no session key, no history");
 });
 
+test("slow line: the mic opening warms the line to Sarvam, and a stuck voice start is tried once more", async () => {
+  reset();
+  assert.equal((await fetch(`${app.url}/api/warm`, { method: "POST" })).status, 400, "no session key");
+  const warms = fake.warms;
+  assert.equal((await fetch(`${app.url}/api/warm`, { method: "POST", headers: { "x-session": sid() } })).status, 200);
+  for (let i = 0; i < 50 && fake.warms === warms; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(fake.warms > warms, "a free HEAD went to Sarvam");
+
+  fake.mode.tts = "hang-once"; // as on 13 Dec: the first voice start after a pause hung until the timeout
+  const tts = fake.calls.tts;
+  const r = await (await say(app.url, sid(), "which customers have pending follow-ups")).json();
+  const audio = await timed(fetch(`${app.url}/api/speech/${r.speechId}`));
+  assert.equal(audio.value.status, 200, "the voice still plays");
+  assert.equal(fake.calls.tts - tts, 2, "tried once more");
+  assert.ok(audio.ms < 4000, `took ${audio.ms} ms`);
+  reset();
+});
+
 test("double tap: a second turn for the same session while one is running is refused", async () => {
   reset();
   fake.mode.claude = "hang";

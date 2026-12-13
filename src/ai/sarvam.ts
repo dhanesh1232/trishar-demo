@@ -18,7 +18,7 @@ const STT_TIMEOUT_MS = 8000;
 // highest rate streaming allows, MP3 so the browser plays it while it arrives. Numbers, times
 // and dates are sent as digits for Sarvam to read (enable_preprocessing), as its guide advises.
 export const TTS = { pace: 1.0, speech_sample_rate: 24000, output_audio_codec: "mp3", enable_preprocessing: true };
-const TTS_FIRST_BYTE_MS = 5000;
+const TTS_FIRST_BYTE_MS = 2500; // a healthy first sound came in 0.1 to 0.5 s; slower is a stalled connection, tried once more
 const TTS_TOTAL_MS = 30_000;
 
 export type Voice = { model: string; speaker: string };
@@ -32,6 +32,32 @@ export const voice: Voice = parseVoice(process.env.TTS_VOICE || DEFAULT_VOICE) ?
 export const voiceValid = !process.env.TTS_VOICE || parseVoice(process.env.TTS_VOICE) !== null;
 
 export class SpeechError extends Error {}
+
+// New connections from the demo laptop often stall 1 to 3 s before connecting (measured 13 Dec 2026 for
+// Sarvam, Google and Anthropic alike), and an idle connection closes after a few seconds. A free HEAD
+// every 3 s, for 2 minutes after the mic was last used, keeps one connection open for speech to text and
+// the voice. No key is sent.
+// shortcut: a timer per process; upgrade to a pooled agent with a long keep-alive if the server ever runs on a real host.
+let warmUntil = 0;
+let warmTimer: ReturnType<typeof setInterval> | null = null;
+export function warmLine(): void {
+  warmUntil = Date.now() + 120_000;
+  if (warmTimer) return;
+  const ping = () => {
+    if (Date.now() > warmUntil && warmTimer) {
+      clearInterval(warmTimer);
+      warmTimer = null;
+      return;
+    }
+    fetch(BASE + "/", { method: "HEAD", signal: AbortSignal.timeout(5000) }).then(
+      (r) => r.body?.cancel(),
+      () => {}, // a failed warm-up changes nothing: the real request connects by itself
+    );
+  };
+  ping();
+  warmTimer = setInterval(ping, 3000);
+  warmTimer.unref();
+}
 
 async function post(path: string, body: FormData | string, firstByteMs: number, totalMs: number) {
   const headers: Record<string, string> = { "api-subscription-key": key ?? "" };
@@ -86,7 +112,12 @@ const CLIP_TTL_MS = 5 * 60_000;
 async function fill(clip: Clip): Promise<void> {
   const notify = () => clip.wake.splice(0).forEach((w) => w());
   try {
-    const { res, stop } = await synthesize(clip.text, clip.lang);
+    // A voice start stuck on a stalled connection is tried once more, on a new one.
+    const { res, stop } = await synthesize(clip.text, clip.lang).catch((err) => {
+      if (!(err instanceof SpeechError && err.message === "timed out")) throw err;
+      console.error("tts: timed out, trying once more");
+      return synthesize(clip.text, clip.lang);
+    });
     try {
       const reader = res.body!.getReader();
       for (let r = await reader.read(); !r.done; r = await reader.read()) {

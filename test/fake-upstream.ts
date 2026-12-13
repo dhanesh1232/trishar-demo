@@ -3,7 +3,8 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { rules } from "../src/core/intent.ts";
 
-export type Mode = "ok" | "500" | "hang" | "empty" | "drop-once"; // drop-once: the next call loses its connection, then all is well
+// drop-once: the next call loses its connection, then all is well. hang-once: the next call never answers, then all is well.
+export type Mode = "ok" | "500" | "hang" | "empty" | "drop-once" | "hang-once";
 /** One step of "Claude" in an ERIX turn: call a tool, or say the reply. */
 export type Step = { tool: string; args?: Record<string, unknown> } | { text: string };
 export type Fake = {
@@ -11,6 +12,7 @@ export type Fake = {
   mode: { stt: Mode; tts: Mode; claude: Mode; transcript: string };
   audio?: Buffer; // real MP3 for browser tests; without it, filler bytes
   calls: { stt: number; tts: number; claude: number };
+  warms: number; // free HEAD requests that keep the line open
   script: Step[]; // the next ERIX steps, in order; after them it says "Okay."
   asked: { tools: string[]; last: string }[]; // each ERIX step: the tools it was offered and the newest message it got
   explain: { kind: "daily_limit" | "reply_window" | "sales_consent" | "other"; telugu: string }; // its reading of a refusal sentence
@@ -32,6 +34,7 @@ export async function startFake(): Promise<Fake> {
   const fake = {
     mode: { stt: "ok", tts: "ok", claude: "ok", transcript: "Which customers have pending follow-ups?" },
     calls: { stt: 0, tts: 0, claude: 0 },
+    warms: 0,
     script: [],
     asked: [],
     explain: { kind: "other", telugu: "ERIX ఇది చేయలేదు." },
@@ -42,10 +45,12 @@ export async function startFake(): Promise<Fake> {
   } as unknown as Fake;
   const server = createServer(async (req, res) => {
     const raw = await body(req);
+    if (req.method === "HEAD") return fake.warms++, void res.writeHead(200).end();
     const service = req.url?.startsWith("/speech-to-text") ? "stt" : req.url?.startsWith("/text-to-speech") ? "tts" : "claude";
     fake.calls[service]++;
     const mode = fake.mode[service];
     if (mode === "hang") return; // never answers; the caller's timeout must fire
+    if (mode === "hang-once") return void (fake.mode[service] = "ok");
     if (mode === "drop-once") return (fake.mode[service] = "ok"), void req.socket.destroy();
     if (mode === "500") return res.writeHead(500, { "content-type": "application/json" }).end('{"error":{"message":"Ramesh upstream boom"}}');
     if (service === "stt") {

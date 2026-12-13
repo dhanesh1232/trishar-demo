@@ -16,7 +16,7 @@ import { awaited, callCheck, erixFailed, erixPeople, erixTurn, level, recall, ty
 import { cost, Limits } from "./app/limits.ts";
 import { whoami } from "./core/mark.ts";
 import {
-  clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
+  clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, warmLine, wholeClip,
   type Voice,
 } from "./ai/sarvam.ts";
 
@@ -725,6 +725,13 @@ app.post("/api/demo-check", async (c) => {
 });
 
 app.get("/voices", (c) => c.redirect("/voices.html"));
+// The mic just opened: open the line to Sarvam while the owner speaks (see warmLine). Free, no key sent.
+app.post("/api/warm", (c) => {
+  if (!/^[0-9a-f]{32}$/.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  if (voiceOn) warmLine();
+  return c.json({ success: true });
+});
+
 // This tab's conversation, drawn again after a reload. Only the holder of the session key gets it.
 app.get("/api/history", (c) => {
   const key = c.req.header("x-session") ?? "";
