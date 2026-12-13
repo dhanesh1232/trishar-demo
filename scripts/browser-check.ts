@@ -17,6 +17,8 @@ const SPEECH = "eval/audio/synth/en1~pooja.mp3";
 const audio = {
   speech: ff(["-i", SPEECH, "-af", "adelay=500|500,apad=pad_dur=3", "-ar", "48000", "-ac", "1"], "speech.wav"),
   noisySpeech: ff(["-i", SPEECH, "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.04:duration=7", "-filter_complex", "[0]adelay=500|500,volume=2[v];[v][1]amix=inputs=2:duration=longest", "-ar", "48000", "-ac", "1"], "noisy-speech.wav"),
+  // The same phrase with no quiet lead-in: the owner talks the moment the mic opens.
+  speechAtOnce: ff(["-i", SPEECH, "-af", "silenceremove=start_periods=1:start_threshold=-35dB,apad=pad_dur=3", "-ar", "48000", "-ac", "1"], "speech-at-once.wav"),
   silence: ff(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "8"], "silence.wav"),
   noise: ff(["-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.04:duration=8", "-ar", "48000"], "noise.wav"),
   // Two minutes of talk without a pause: a warbling tone that never goes quiet.
@@ -136,6 +138,20 @@ for (const [name, file] of [["Speech: stops by itself, shows Heard as, answers",
   });
 }
 
+await check("Speech from the first moment: heard, not taken as room noise", async () => {
+  const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.speechAtOnce}%noloop`, "--use-fake-ui-for-media-stream"]);
+  try {
+    await talk(page);
+    await idle(page);
+    must((await page.locator("#log .me").count()) > 0, `nothing was sent; the page said: ${await last(page, "#log li")}`);
+    must(/^Heard as/.test((await last(page, "#log .me")) ?? ""), "no Heard as");
+    must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "no reply");
+    return "words in the first 0.3 s were sent to speech-to-text and answered";
+  } finally {
+    await browser.close();
+  }
+});
+
 await check("Two minutes of talk: stops at 15 s, still answers", async () => {
   const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.long}%noloop`, "--use-fake-ui-for-media-stream"]);
   try {
@@ -167,6 +183,36 @@ await check("Speech-to-text fails: message + Retry, then Retry works", async () 
     must(/Ramesh/.test((await last(page, "#log .bot")) ?? ""), "retry did not answer");
     return `"${err}" then Retry answered`;
   } finally {
+    await browser.close();
+  }
+});
+
+await check("Hands-free: talk in the shop shows nothing; “Trishar, …” is answered; off stops the mic", async () => {
+  const { browser, page } = await open([`--use-file-for-fake-audio-capture=${audio.speech}`, "--use-fake-ui-for-media-stream"]);
+  const room = "Ravi, pass me that sugar packet";
+  try {
+    fake.mode.transcript = room;
+    const stt = fake.calls.stt;
+    await page.click("#handsfree");
+    await page.waitForFunction(() => document.body.dataset.state === "waiting");
+    for (let i = 0; i < 150 && fake.calls.stt === stt; i++) await page.waitForTimeout(100);
+    must(fake.calls.stt > stt, "hands-free sent nothing to speech-to-text");
+    await page.waitForTimeout(1000);
+    must((await page.locator("#log li").count()) === 0, "talk in the shop appeared in the conversation");
+    fake.mode.transcript = "Trishar, which customers have pending follow-ups?";
+    await page.waitForFunction(() => /Ramesh/.test(document.querySelector("#log .bot")?.textContent ?? ""), null, { timeout: 25_000 });
+    fake.mode.transcript = room;
+    const heard = await last(page, "#log .me");
+    must(/Heard as\s*which customers/.test(heard ?? ""), `heard: ${heard}`);
+    await page.click("#handsfree");
+    must((await page.getAttribute("#handsfree", "aria-pressed")) === "false", "the switch did not turn off");
+    await page.waitForTimeout(1500); // a take already on its way may finish
+    const off = fake.calls.stt;
+    await page.waitForTimeout(6000);
+    must(fake.calls.stt === off, "the mic kept sending after hands-free was turned off");
+    return `room talk ignored, then "${heard}" answered; off sent nothing more`;
+  } finally {
+    reset();
     await browser.close();
   }
 });
@@ -235,7 +281,7 @@ await check("Autoplay refused (iOS rule, simulated): Play reply button, one tap 
   }
 });
 
-await check("Double tap on a quick reply sends one turn; yes twice saves once", async () => {
+await check("Double tap on a quick reply sends one turn; a reminder saves at once, once; Undo takes it back", async () => {
   const { browser, page } = await open();
   try {
     let turns = 0;
@@ -244,18 +290,21 @@ await check("Double tap on a quick reply sends one turn; yes twice saves once", 
     await idle(page);
     const fromDouble = turns;
     must(fromDouble === 1, `${fromDouble} turns sent`);
-    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am
-    await idle(page);
-    await page.click(".plan button >> text=Yes, save");
+    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am: Guard's table saves it at once
     await idle(page);
     const done = (await last(page, "#log .done")) ?? "";
-    must(/5 reminders saved/.test(done) && /10:00 AM/.test(done), `done card: ${done}`);
+    must(/5 reminders saved/.test(done) && /10:00 am/i.test(done) && /undo/i.test(done), `done card: ${done}`);
     await typeIn(page, "yes");
     await idle(page);
     const again = await last(page, "#log .bot");
-    must(/[Nn]othing/.test(again ?? ""), `second yes: ${again}`);
+    must(/[Nn]othing/.test(again ?? ""), `a yes after it: ${again}`);
     must((await page.locator("#count").textContent()) === "5", "saved count is not 5");
-    return `double tap sent ${fromDouble} turn; second yes: "${again}"; 5 reminders saved`;
+    await page.click("#log .done button >> text=Undo");
+    await idle(page);
+    // The side panel reloads its count after the reply is shown: wait for it, do not race it.
+    const cleared = await page.waitForFunction(() => document.getElementById("count")!.textContent === "0", null, { timeout: 5000 }).then(() => true, () => false);
+    must(cleared, "Undo left reminders saved");
+    return `double tap sent ${fromDouble} turn; a yes after it: "${again}"; 5 saved, then Undo left 0`;
   } finally {
     await browser.close();
   }
@@ -301,11 +350,10 @@ await check("Masked phone stays on one line at 320, 375, 1024 and 1440 px", asyn
 await check("Reset demo (from the phone's sheet): asks first, then reminders are cleared", async () => {
   const { browser, page } = await open();
   try {
-    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am
+    await page.click("[data-say]:visible >> nth=2"); // reminder tomorrow 10 am, saved at once
     await idle(page);
-    await page.click(".plan button >> text=Yes, save");
-    await idle(page);
-    must((await page.locator("#count").textContent()) !== "0", "nothing saved to reset");
+    const saved = await page.waitForFunction(() => document.getElementById("count")!.textContent !== "0", null, { timeout: 5000 }).then(() => true, () => false);
+    must(saved, "nothing saved to reset");
     let asked = "";
     page.once("dialog", (d) => ((asked = d.message()), d.accept()));
     await page.click("#lists");
@@ -315,6 +363,31 @@ await check("Reset demo (from the phone's sheet): asks first, then reminders are
     await page.waitForFunction(() => !document.getElementById("mic")!.hidden && document.getElementById("count")!.textContent === "0");
     must(/Reset the demo\?/.test(asked), `confirm text: ${asked}`);
     return `asked "${asked.split("?")[0]}?", then 0 saved reminders after the reload`;
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("Reload keeps this tab's conversation; a new tab starts its own; Session history shows it", async () => {
+  const { browser, page } = await open();
+  try {
+    await typeIn(page, "Which customers have pending follow-ups?");
+    await idle(page);
+    await page.reload();
+    await page.waitForSelector("#log li.me", { timeout: 10_000 });
+    const said = await page.locator("#log li.me").first().textContent();
+    must(said === "Which customers have pending follow-ups?", `after reload: ${said}`);
+    must(await page.locator("#empty").isHidden(), "the empty screen shows over the conversation");
+    const tab = await page.context().newPage();
+    await tab.goto(app.url);
+    await tab.waitForFunction(() => !(document.getElementById("send") as HTMLButtonElement).disabled, null, { timeout: 15_000 });
+    must((await tab.locator("#log li.me").count()) === 0, "a new tab shows another tab's conversation");
+    await tab.goto(`${app.url}/sessions`);
+    await tab.click(".session a >> nth=0", { timeout: 5000 });
+    await tab.waitForSelector(".turn", { timeout: 5000 });
+    const shown = (await tab.locator(".turn").first().textContent()) ?? "";
+    must(shown.includes("Which customers have pending follow-ups?"), `history page: ${shown}`);
+    return `reload kept "${said}"; a new tab started empty; the history page shows the session`;
   } finally {
     await browser.close();
   }

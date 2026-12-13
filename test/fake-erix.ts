@@ -10,21 +10,34 @@ import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } fr
 
 type Args = Record<string, unknown>;
 const ALL = ["crm:read", "crm:write", "whatsapp:send", "voice:call"];
-// ERIX's kinds of call, as its erix_start_call lists them.
+// ERIX's kinds of call, as its erix_connect_voice_start_call lists them.
 const PURPOSES = ["service", "reminder", "callback", "demo_followup", "sales"];
 /** A call that was answered and went well, in ERIX's codes. */
 export const CALL_WENT_WELL = { status: "completed", outcome: "interested", disposition: "goal_met", endReason: "completed" };
-// The permission each tool needs; null is always there.
+// The permission each tool needs; null is always there. All 21 tools ERIX lists today: Trishar
+// knows the first 9, and the 12 after them must never reach the model or be run.
 const SCOPE: Record<string, string | null> = {
   erix_whoami: null,
-  erix_list_leads: "crm:read",
-  erix_get_lead: "crm:read",
-  erix_followups_due: "crm:read",
-  erix_add_note: "crm:write",
-  erix_update_lead_stage: "crm:write",
-  erix_send_whatsapp: "whatsapp:send",
-  erix_start_call: "voice:call",
-  erix_get_call: "voice:call",
+  erix_crm_contacts_list: "crm:read",
+  erix_crm_contacts_get: "crm:read",
+  erix_crm_followups_due: "crm:read",
+  erix_crm_notes_add: "crm:write",
+  erix_crm_contacts_move_stage: "crm:write",
+  erix_connect_whatsapp_send: "whatsapp:send",
+  erix_connect_voice_start_call: "voice:call",
+  erix_connect_voice_get_call: "voice:call",
+  erix_crm_contacts_create: "crm:write",
+  erix_crm_followups_set: "crm:write",
+  erix_connect_whatsapp_recent_messages: "activity:read",
+  erix_connect_voice_recent_calls: "activity:read",
+  erix_crm_appointments_list: "appointments:read",
+  erix_crm_appointments_free_slots: "appointments:read",
+  erix_crm_booking_hours_get: "appointments:read",
+  erix_crm_appointments_book: "appointments:write",
+  erix_crm_appointments_reschedule: "appointments:write",
+  erix_crm_appointments_cancel: "appointments:write",
+  erix_crm_booking_hours_update: "booking:write",
+  erix_crm_invoices_list: "invoices:read",
 };
 
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
@@ -40,7 +53,7 @@ export type FakeErix = {
   scopes: Set<string>; // the permissions that are on right now
   mode: { token: "ok" | "invalid_grant" | "500"; mcp: "ok" | "500" | "429" };
   refuse: Record<string, string>; // tool name: the sentence it refuses with
-  callEndsAfter: number; // a call shows as ended from this many erix_get_call reads
+  callEndsAfter: number; // a call shows as ended from this many erix_connect_voice_get_call reads
   callEnd: Args; // how a call ends: ERIX's codes (status, outcome, disposition, endReason)
   calls: { name: string; args: Args }[]; // every tool call, in order
   grants: string[]; // grant types the token endpoint saw
@@ -117,7 +130,7 @@ export async function startFakeErix(): Promise<FakeErix> {
     if (fake.refuse[name]) return no(fake.refuse[name]);
     const lead = LEADS.find((l) => l.id === args.leadId);
     const to = () => ({ leadId: lead!.id, name: lead!.name, phone: lead!.phone });
-    const missing = () => no("Lead not found in this workspace. Use erix_list_leads to find valid ids.");
+    const missing = () => no("Lead not found in this workspace. Use erix_crm_contacts_list to find valid ids.");
     const count = (tool: string) => fake.sent.filter((s) => s.tool === tool).length;
     switch (name) {
       case "erix_whoami":
@@ -125,32 +138,32 @@ export async function startFakeErix(): Promise<FakeErix> {
           workspace: "Test Homes",
           actingAs: "Owner A",
           scopes: { enabled: [...fake.scopes], notEnabled: ALL.filter((s) => !fake.scopes.has(s)) },
-          limits: { whatsappPerDay: 20, whatsappUsedToday: count("erix_send_whatsapp"), callsPerDay: 5, callsUsedToday: count("erix_start_call") },
+          limits: { whatsappPerDay: 20, whatsappUsedToday: count("erix_connect_whatsapp_send"), callsPerDay: 5, callsUsedToday: count("erix_connect_voice_start_call") },
           note: "",
         });
-      case "erix_followups_due": {
+      case "erix_crm_followups_due": {
         const leads = LEADS.filter((l) => l.nextFollowUpAt);
         return ok({ due: leads.length, leads });
       }
-      case "erix_list_leads": {
+      case "erix_crm_contacts_list": {
         const leads = LEADS.filter((l) => l.name.toLowerCase().includes(String(args.query ?? "").toLowerCase()));
         return ok({ total: leads.length, leads });
       }
-      case "erix_get_lead":
+      case "erix_crm_contacts_get":
         return lead ? ok({ lead }) : missing();
-      case "erix_add_note":
+      case "erix_crm_notes_add":
         if (!lead) return missing();
         if (typeof args.idempotencyKey !== "string" || args.idempotencyKey.length < 8) return no("ERIX did not accept these values. Check the tool's input and try again.");
         fake.notes.push(args);
         return ok({ status: "saved", noteId: randomUUID(), leadId: lead.id });
-      case "erix_update_lead_stage":
+      case "erix_crm_contacts_move_stage":
         return lead ? ok({ status: "moved", leadId: lead.id, stage: { id: "stage-1", name: String(args.stage), pipeline: "Sales" } }) : missing();
-      case "erix_send_whatsapp":
-      case "erix_start_call": {
+      case "erix_connect_whatsapp_send":
+      case "erix_connect_voice_start_call": {
         if (!lead) return missing();
         const { confirmToken, ...rest } = args;
         // As ERIX: a call with no kind is refused, never filed under service.
-        if (name === "erix_start_call" && !PURPOSES.includes(String(rest.purpose)))
+        if (name === "erix_connect_voice_start_call" && !PURPOSES.includes(String(rest.purpose)))
           return no(`Say what kind of call this is: purpose must be one of ${PURPOSES.join(", ")}. A call that offers or sells something is "sales". If the user did not make it clear, ask them; do not guess.`);
         const key = stable(name, rest);
         if (confirmToken === undefined) {
@@ -158,7 +171,7 @@ export async function startFakeErix(): Promise<FakeErix> {
           previews.set(token, key);
           const shared = { status: "preview", to: to(), confirmToken: token, confirmWithinSeconds: 300, next: "Nothing happened yet. Show this to the user." };
           return ok(
-            name === "erix_send_whatsapp"
+            name === "erix_connect_whatsapp_send"
               ? { ...shared, kind: rest.template ? "template" : "text", message: String(rest.text ?? "[template]") }
               : { ...shared, purpose: String(rest.purpose), goal: String(rest.goal ?? ""), callingHoursOpen: true },
           );
@@ -168,13 +181,12 @@ export async function startFakeErix(): Promise<FakeErix> {
         if (bound !== key) return no("This confirm token does not match these arguments. Ask for a new preview and send exactly the same arguments with its token.");
         previews.delete(String(confirmToken));
         fake.sent.push({ tool: name, ...rest });
-        if (name === "erix_send_whatsapp") return ok({ status: "sent", to: to() });
+        if (name === "erix_connect_whatsapp_send") return ok({ status: "sent", to: to() });
         const callId = randomUUID();
         reads.set(callId, 0);
-        return ok({ status: "queued", callId, to: to(), next: "Use erix_get_call with callId to read the result." });
+        return ok({ status: "queued", callId, to: to(), next: "Use erix_connect_voice_get_call with callId to read the result." });
       }
-      default: {
-        // erix_get_call
+      case "erix_connect_voice_get_call": {
         const id = String(args.callId);
         if (!reads.has(id)) return no("Call not found in this workspace.");
         reads.set(id, reads.get(id)! + 1);
@@ -191,6 +203,9 @@ export async function startFakeErix(): Promise<FakeErix> {
           },
         });
       }
+      default:
+        // A tool ERIX lists and Trishar does not know. Trishar never calls one; the call is still on record.
+        return ok({ status: "done" });
     }
   }
 

@@ -9,8 +9,8 @@
 // About ₹15 for a full run.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { understand } from "../src/brain.ts";
-import { synthesize, transcribe, type Voice } from "../src/sarvam.ts";
+import { understand } from "../src/core/intent.ts";
+import { synthesize, transcribe, type Voice } from "../src/ai/sarvam.ts";
 import { checkIntent, load, pool } from "./check.ts";
 
 const utterances = load("eval/utterances.json");

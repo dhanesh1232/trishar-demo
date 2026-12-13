@@ -5,19 +5,20 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { record, recent, type Did } from "./activity.ts";
-import { askClaude, claudeOn, fast, namesReady, naming, needsClaude, neutral, rules, spokenNames, understand, wantsConnect, type Understood } from "./brain.ts";
+import { keepTurn, record, recent, sessionId, sessionList, turnsOf, type Did } from "./core/memory.ts";
+import { claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
+import { afterWake, askClaude, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
-import { demoCheck } from "./demo-check.ts";
-import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./flow.ts";
-import { awaited, callCheck, erixFailed, erixPeople, erixTurn, recall, type ErixSession, type Turn } from "./guard.ts";
-import { cost, Limits } from "./limits.ts";
-import { whoami } from "./mark.ts";
+import { demoCheck } from "./app/demo-check.ts";
+import { erixSay, istDate, respond, type Customer, type Lang, type Reminder, type Reply, type Session } from "./core/flow.ts";
+import { awaited, callCheck, erixFailed, erixPeople, erixTurn, level, recall, type ErixSession, type Turn } from "./core/guard.ts";
+import { cost, Limits } from "./app/limits.ts";
+import { whoami } from "./core/mark.ts";
 import {
-  clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, wholeClip,
+  clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, warmLine, wholeClip,
   type Voice,
-} from "./sarvam.ts";
+} from "./ai/sarvam.ts";
 
 const num = (name: string, fallback: number) => {
   const v = Number(process.env[name] ?? fallback);
@@ -29,6 +30,7 @@ const PORT = num("PORT", 3000);
 const STORE_DIR = process.env.STORE_DIR || "store";
 const STORE = `${STORE_DIR}/reminders.json`;
 const ACTIVITY = `${STORE_DIR}/activity.jsonl`; // the owner's record of what Trishar did with ERIX
+const HISTORY = `${STORE_DIR}/sessions`; // each session's conversation, one file per session
 const MAX_AUDIO = 5 * 1024 * 1024;
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mpeg"]);
 // A message, or the page saying that nobody answered a read-back in time.
@@ -57,6 +59,35 @@ function saveReminders(add: Reminder[]): void {
   mkdirSync(STORE_DIR, { recursive: true });
   writeFileSync(`${STORE}.tmp`, JSON.stringify([...loadReminders(), ...add], null, 2));
   renameSync(`${STORE}.tmp`, STORE);
+  // Strike's last state, verified: "Done" is said only when a fresh read finds every one.
+  const kept = new Set(loadReminders().map((r) => r.id));
+  if (!add.every((r) => kept.has(r.id))) throw new Error("save: reminders missing after writing");
+}
+
+// Undo: the same safe write, then a fresh read, so "taken back" is said only once they are gone.
+// Returns what was removed, for the owner's record.
+// A move, or undo of a move or removal: rows are written over their own id in place (a row that is
+// gone is added back), then a fresh read must find each one exactly as written. Returns the rows as
+// they were before.
+function putReminders(rows: Reminder[]): Reminder[] {
+  mkdirSync(STORE_DIR, { recursive: true });
+  const all = loadReminders();
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const had = new Set(all.map((r) => r.id));
+  writeFileSync(`${STORE}.tmp`, JSON.stringify([...all.map((r) => byId.get(r.id) ?? r), ...rows.filter((r) => !had.has(r.id))], null, 2));
+  renameSync(`${STORE}.tmp`, STORE);
+  const kept = new Map(loadReminders().map((r) => [r.id, r.at]));
+  if (!rows.every((r) => kept.get(r.id) === r.at)) throw new Error("put: reminders not as written");
+  return all.filter((r) => byId.has(r.id));
+}
+
+function removeReminders(ids: string[]): Reminder[] {
+  mkdirSync(STORE_DIR, { recursive: true });
+  const all = loadReminders();
+  writeFileSync(`${STORE}.tmp`, JSON.stringify(all.filter((r) => !ids.includes(r.id)), null, 2));
+  renameSync(`${STORE}.tmp`, STORE);
+  if (loadReminders().some((r) => ids.includes(r.id))) throw new Error("undo: reminders still saved");
+  return all.filter((r) => ids.includes(r.id));
 }
 
 // shortcut: sessions live in memory (lost on restart, one process only), fine for a demo; move to Postgres for real use.
@@ -156,8 +187,9 @@ app.get("/api/pending", async (c) => {
 
 // Starts the demo again: saved reminders cleared, conversations forgotten, customers re-read
 // from the seed. The spend total stays, so a reset never lifts the daily cap. The session
-// header keeps other sites' forms from triggering it.
+// header keeps other sites' forms from triggering it. Laptop only: another device on the Wi-Fi never deletes.
 app.post("/api/reset", (c) => {
+  if (!local(c)) return fail(c, 403, "Reset works only on the laptop that runs Trishar.", "LOCAL_ONLY");
   if (!/^[0-9a-f]{32}$/.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
   if (limits.take(visitor(c))) return fail(c, 429, "Too many requests. Please wait a minute and try again.", "RATE_LIMITED");
   try {
@@ -174,8 +206,9 @@ app.post("/api/reset", (c) => {
   return c.json({ success: true });
 });
 
-// Saved reminders, oldest first.
+// Saved reminders, oldest first. Laptop only: they hold customer names, and the phone on the Wi-Fi is another device.
 app.get("/api/reminders", (c) => {
+  if (!local(c)) return fail(c, 403, "Saved reminders show only on the laptop that runs Trishar.", "LOCAL_ONLY");
   try {
     return c.json({ success: true, reminders: loadReminders() });
   } catch {
@@ -225,7 +258,8 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
   if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
     if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing. Please type instead.", "VOICE_OFF");
     if (capped) return fail(c, 400, "Today's spend limit is reached. Please type instead.", "CAPPED");
-    const audio = (await c.req.parseBody()).audio;
+    const form = await c.req.parseBody();
+    const audio = form.audio;
     if (!(audio instanceof File) || audio.size === 0) return fail(c, 400, "No recording reached me. Please try again.", "BAD_AUDIO");
     const type = audio.type.split(";")[0];
     if (!AUDIO_TYPES.has(type)) return fail(c, 415, "This browser records in a format I can't read. Please type instead.", "BAD_AUDIO_TYPE");
@@ -238,6 +272,14 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       return why === "timed out"
         ? fail(c, 502, "The speech service is slow right now. Tap Retry, or type instead.", "STT_TIMEOUT")
         : fail(c, 502, "The speech service didn't answer. Tap Retry, or type instead.", "STT_FAILED");
+    }
+    // Hands-free: the page sends all the speech it hears. Only speech that starts with the wake
+    // word goes on to the brain; the rest stops here and is never logged or kept.
+    if (form.wake === "1") {
+      const rest = afterWake(text);
+      if (rest === null) return c.json({ success: true, ignored: true });
+      if (!rest) return c.json({ success: true, woke: true }); // only "Trishar": the page listens for the request
+      text = rest;
     }
     if (!text) return fail(c, 422, "I couldn't hear any words. Tap the mic and speak again.", "NO_SPEECH");
     voiced = true;
@@ -261,7 +303,8 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     // "ok" or "yes" carries no language, and neither does the answer to "why should I call?":
     // keep the one the owner was already using.
     const lang: Lang = s.lang && (timedOut || neutral(text) || s.erix?.asking) ? s.lang : rules(text, now).lang;
-    const note = (did: Did) => record(ACTIVITY, text || "(no answer)", did, now);
+    const dids: Did[] = []; // what this turn did, for its session's history
+    const note = (did: Did) => (dids.push(did), record(ACTIVITY, text || "(no answer)", did, now));
     const fixed = (key: string, more: Partial<Turn> = {}): Turn => ({ reply: erixSay(lang, key), lang, via: "rules", listen: null, tokens: { input: 0, output: 0 }, ...more });
     let t: Turn | null = null; // ERIX's answer to this turn, when it has one
     let connect = false;
@@ -270,7 +313,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     // Connected already, with Claude to answer: "which workspace is connected?" is a question
     // for ERIX, not a request to sign in again.
     const asksErix = open && erix.status() === "connected" && claudeOn && !capped;
-    if (!timedOut && wantsConnect(text) && !asksErix) {
+    if (!timedOut && wantsConnect(text, [erix.name, ...erix.heardAs]) && !asksErix) {
       connect = open && erix.status() !== "connected";
       t = fixed(!open ? "laptopOnly" : connect ? "connecting" : "connected");
     } else if (withErix) {
@@ -279,12 +322,15 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         const quick = timedOut ? null : fast(text, now);
         // Trishar's own flow keeps the clear list and reminder phrases, and a reminder that is
         // waiting for its yes. Without Claude it keeps everything, read by the keyword rules.
-        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || quick || capped || !claudeOn);
+        // A bare yes, no or ok with nothing of Trishar's own waiting answers the conversation:
+        // Claude reads it there, with what was said before. It can confirm nothing.
+        const ownQuick = quick && quick.intent !== "confirm" && quick.intent !== "cancel";
+        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || ownQuick || capped || !claudeOn);
         if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped, note);
         if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
         if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
           people = await erixPeople(erix, (s.erix ??= {}), now);
-          note({ tool: "erix_followups_due", result: "read" });
+          note({ tool: "erix_crm_followups_due", result: "read" });
           t = null;
         }
       } catch (err) {
@@ -299,6 +345,9 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     if (u?.notice) notices.push(u.notice);
 
     let saved = 0;
+    let undone = 0;
+    let removed = 0;
+    let moved = 0;
     let reply: Reply;
     let said = lang; // the language the reply is spoken in
     if (t) {
@@ -308,13 +357,74 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       if (s.lang && neutral(text)) u!.intent.lang = s.lang;
       said = u!.intent.lang;
       try {
+        const names = (r: Reminder[]) => r.map((x) => x.customerName).join(", ");
+        const remove = (ids: string[]) => {
+          const gone = removeReminders(ids);
+          undone = ids.length;
+          note({ tool: "reminder", result: "undone", who: names(gone) });
+        };
+        // A question about saved reminders is answered from the list read now; unreadable means "can't tell".
+        // A new reminder is checked against it, so the same person and time is not saved twice.
+        let onFile: Reminder[] | undefined;
+        if (u!.intent.intent === "reminders" || u!.intent.intent === "set_reminder") {
+          try {
+            onFile = loadReminders();
+          } catch {
+            console.error("reminders: unreadable");
+          }
+        }
         reply = respond(u!.intent, s, now, people, (r) => {
           saveReminders(r);
           saved = r.length;
+          // After a read-back the owner's yes saved it; otherwise Guard's table let it run at once.
+          note({ tool: "reminder", result: "done", who: names(r), ...(u!.intent.intent === "confirm" ? { answer: "yes" as const } : { auto: true as const }) });
+        }, {
+          remove,
+          atOnce: level("reminder") === "ALLOW",
+          saved: onFile,
+          said: text,
+          // Removing a saved reminder runs at once only while Guard's table allows it (it has an undo).
+          drop:
+            level("reminder_remove") === "ALLOW"
+              ? (ids) => {
+                  const gone = removeReminders(ids);
+                  removed = gone.length;
+                  note({ tool: "reminder", result: "removed", who: names(gone), auto: true });
+                  return gone;
+                }
+              : undefined,
+          // Moving a saved reminder runs at once only while Guard's table allows it (undo puts the old time back).
+          move:
+            level("reminder_update") === "ALLOW"
+              ? (rows) => {
+                  const before = putReminders(rows);
+                  moved = rows.length;
+                  note({ tool: "reminder", result: "moved", who: names(rows), ...(u!.intent.intent === "confirm" ? { answer: "yes" as const } : { auto: true as const }) });
+                  return before;
+                }
+              : undefined,
+          restore: (rows) => {
+            putReminders(rows);
+            undone = rows.length;
+            note({ tool: "reminder", result: "undone", who: names(rows) });
+          },
         });
       } catch {
+        if (u!.intent.intent === "reminders" && u!.intent.to) {
+          console.error("move: failed");
+          return { status: 500, body: { success: false, error: "I couldn't move the reminders, so they keep their old time. Please ask again.", code: "MOVE_FAILED" } };
+        }
+        if (u!.intent.intent === "reminders") {
+          console.error("remove: failed");
+          return { status: 500, body: { success: false, error: "I couldn't remove the reminders, so they are still saved. Please ask again.", code: "REMOVE_FAILED" } };
+        }
+        if (u!.intent.intent === "undo") {
+          console.error("undo: failed");
+          return { status: 500, body: { success: false, error: "I couldn't take the reminders back, so they are still saved. Please say undo again.", code: "UNDO_FAILED" } };
+        }
         console.error("save: failed");
-        return { status: 500, body: { success: false, error: "I couldn't save the reminders, so nothing was saved. Please say yes again.", code: "SAVE_FAILED" } };
+        const again = s.proposal ? "Please say yes again." : "Please ask again.";
+        return { status: 500, body: { success: false, error: `I couldn't save the reminders, so nothing was saved. ${again}`, code: "SAVE_FAILED" } };
       }
     }
     s.lang = said;
@@ -338,6 +448,9 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       plan: s.proposal ? { at: s.proposal.at, customers: s.proposal.customers.map(({ id, name, name_te }) => ({ id, name, name_te })) } : null,
       saved: saved > 0,
       savedCount: saved,
+      undone: undone > 0,
+      removed,
+      moved,
       via: t?.via ?? u!.via,
       notice: notices.join(" ") || null,
       // ERIX: what was read back or done (for its card), and what the page does next.
@@ -347,6 +460,15 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     };
     // Times only, for the latency of a live turn: what was said never goes to the log.
     console.log(`turn: ${voiced ? `heard in ${heardMs} ms, ` : ""}answered in ${Date.now() - from} ms (${body.via})`);
+    keepTurn(HISTORY, sid, {
+      at: now.toISOString(),
+      said: timedOut ? "(no answer)" : text,
+      reply: reply.display,
+      via: body.via,
+      lang: said,
+      did: dids,
+      ms: { ...(voiced ? { heard: heardMs } : {}), answered: Date.now() - from },
+    });
     return { status: 200, body };
   };
 
@@ -603,6 +725,64 @@ app.post("/api/demo-check", async (c) => {
 });
 
 app.get("/voices", (c) => c.redirect("/voices.html"));
+// The mic just opened: open the line to Sarvam while the owner speaks (see warmLine). Free, no key sent.
+app.post("/api/warm", (c) => {
+  if (!/^[0-9a-f]{32}$/.test(c.req.header("x-session") ?? "")) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  if (voiceOn) warmLine();
+  return c.json({ success: true });
+});
+
+// This tab's conversation, drawn again after a reload. Only the holder of the session key gets it.
+app.get("/api/history", (c) => {
+  const key = c.req.header("x-session") ?? "";
+  if (!/^[0-9a-f]{32}$/.test(key)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  c.header("cache-control", "no-store");
+  try {
+    return c.json({ success: true, id: sessionId(key), turns: turnsOf(HISTORY, sessionId(key)) ?? [] });
+  } catch {
+    console.error("history: unreadable");
+    return fail(c, 500, "The earlier conversation couldn't be read. New messages still work.", "HISTORY_UNREADABLE");
+  }
+});
+
+// Every session's conversation, for the history page. Laptop only: it holds every visitor's words.
+const historyHeaders = (c: Context) => {
+  c.header("cache-control", "no-store");
+  c.header("x-robots-tag", "noindex");
+  c.header("referrer-policy", "no-referrer");
+};
+app.get("/api/sessions", (c) => {
+  if (!local(c)) return fail(c, 403, "Session history opens only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  historyHeaders(c);
+  try {
+    return c.json({ success: true, sessions: sessionList(HISTORY) });
+  } catch {
+    console.error("history: unreadable");
+    return fail(c, 500, "Session history couldn't be read. Reload the page.", "HISTORY_UNREADABLE");
+  }
+});
+app.get("/api/sessions/:id", (c) => {
+  if (!local(c)) return fail(c, 403, "Session history opens only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  historyHeaders(c);
+  let turns;
+  try {
+    turns = turnsOf(HISTORY, c.req.param("id"));
+  } catch {
+    console.error("history: unreadable");
+    return fail(c, 500, "This session couldn't be read. Reload the page.", "HISTORY_UNREADABLE");
+  }
+  if (!turns) return fail(c, 404, "No session with this id.", "NOT_FOUND");
+  return c.json({ success: true, id: c.req.param("id"), turns });
+});
+// The history page: the list at /sessions, one session at /sessions/<id>. The page reads its data from the routes above.
+const sessionsPage = (c: Context) => {
+  if (!local(c)) return c.text("Session history opens only on the laptop that runs Trishar.", 403);
+  historyHeaders(c);
+  return c.html(readFileSync("public/sessions.html", "utf8"));
+};
+app.get("/sessions", sessionsPage);
+app.get("/sessions/:id", sessionsPage);
+
 app.use("/*", serveStatic({ root: "./public" }));
 
 // IPv4 on purpose. ERIX returns the owner to http://127.0.0.1:<port>/erix/callback, and WSL2

@@ -6,8 +6,8 @@
 //   docker compose run --rm -v ./scripts:/app/scripts -v ./public:/app/public trishar node scripts/voices.ts
 // About ₹8 a run. Output: public/voices/manifest.json.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { istDate, respond, type Customer } from "../src/flow.ts";
-import { synthesize, transcribe, TTS, type Voice } from "../src/sarvam.ts";
+import { istDate, respond, type Customer } from "../src/core/flow.ts";
+import { synthesize, transcribe, TTS, type Voice } from "../src/ai/sarvam.ts";
 import { pool } from "./check.ts";
 
 const V4_TELUGU = ["kavitha_te_conversation", "kavitha_te_narration", "pooja_te_conversation", "tarun_te_narration"];

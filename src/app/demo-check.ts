@@ -2,13 +2,15 @@
 // is ERIX connected, to which workspace, what Trishar may do there, how long the sign-in
 // lasts, and whether the voice and understanding services answer. Nothing here sends,
 // calls or changes anything, and no token is part of the result.
-import { askClaude, claudeOn } from "./brain.ts";
-import { AppError, ReconnectError, Refused } from "./connectors/base.ts";
-import type { ErixConnector } from "./connectors/erix.ts";
+import { claudeOn } from "../ai/claude.ts";
+import { askClaude } from "../core/intent.ts";
+import { AppError, ReconnectError, Refused } from "../connectors/base.ts";
+import type { ErixConnector } from "../connectors/erix.ts";
+import { knows } from "../core/guard.ts";
 import { cost } from "./limits.ts";
-import { names, read, whoami } from "./mark.ts";
-import { SpeechError, synthesize, transcribe, voice, voiceOn } from "./sarvam.ts";
-import { propose } from "./strike.ts";
+import { names, read, whoami } from "../core/mark.ts";
+import { SpeechError, synthesize, transcribe, voice, voiceOn } from "../ai/sarvam.ts";
+import { propose } from "../core/strike.ts";
 
 /** ok: true passes, false is a problem to fix before the demo, null is information only. */
 export type Check = { what: string; ok: boolean | null; detail: string };
@@ -39,9 +41,14 @@ export async function demoCheck(erix: ErixConnector, opts: { live: boolean; capp
   if (state === "connected") {
     try {
       const me = await whoami(erix);
-      tools = (await erix.tools()).map((t) => t.name);
+      const listed = (await erix.tools()).map((t) => t.name);
+      const short = (names: string[]) => names.map((t) => t.replace("erix_", "")).join(", ");
+      tools = listed.filter(knows);
+      const others = listed.filter((t) => !knows(t));
       line("Workspace", Boolean(me), me ? `${me.workspace}, as ${me.actingAs}` : "ERIX's answer could not be read");
-      line("Enabled tools", tools.length > 0, `${tools.length}: ${tools.map((t) => t.replace("erix_", "")).join(", ")}`);
+      line("Enabled tools", tools.length > 0, `${tools.length}: ${short(tools)}`);
+      // Listed by ERIX with no code for them in Trishar: Guard never offers them to the model or runs them.
+      if (others.length) line("Not used", null, `${others.length} more listed by ERIX, never offered or run by Trishar: ${short(others)}`);
       if (me?.scopes.notEnabled.length) line("Switched off", null, `${me.scopes.notEnabled.join(", ")} (switch on in ERIX settings)`);
       if (me) line("Used today", null, `WhatsApp ${me.limits.whatsappUsedToday}/${me.limits.whatsappPerDay}, calls ${me.limits.callsUsedToday}/${me.limits.callsPerDay}`);
       const info = erix.info();
@@ -83,13 +90,13 @@ export async function demoCheck(erix: ErixConnector, opts: { live: boolean; capp
   if (opts.live && state !== "connected") line("Live", false, "ERIX is not connected");
   else if (opts.live) {
     try {
-      const found = names(await read(erix, "erix_list_leads", { limit: 5 }));
+      const found = names(await read(erix, "erix_crm_contacts_list", { limit: 5 }));
       const [leadId, name] = Object.entries(found)[0] ?? [];
       line("Live: leads", Boolean(leadId), leadId ? `${Object.keys(found).length} read; first: ${name}` : "this workspace has no leads to test with");
-      if (leadId && !tools.includes("erix_send_whatsapp")) line("Live: preview", null, "whatsapp:send is switched off in ERIX, so no preview was asked for");
+      if (leadId && !tools.includes("erix_connect_whatsapp_send")) line("Live: preview", null, "whatsapp:send is switched off in ERIX, so no preview was asked for");
       else if (leadId) {
-        const preview = await propose(erix, "erix_send_whatsapp", { leadId, text: "Trishar live check. This message was not sent." }, "", Date.now());
-        if ("closed" in preview) throw new Refused("erix_send_whatsapp", "");
+        const preview = await propose(erix, "erix_connect_whatsapp_send", { leadId, text: "Trishar live check. This message was not sent." }, "", Date.now());
+        if ("closed" in preview) throw new Refused("erix_connect_whatsapp_send", "");
         line("Live: preview", true, `WhatsApp to ${preview.who}: "${preview.what}"`);
         line("Live: cancelled", true, "no confirm was sent, so nothing went out; ERIX drops the preview after 5 minutes");
       }

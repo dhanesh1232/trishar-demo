@@ -35,6 +35,9 @@ const trim = (url: string) => url.replace(/\/+$/, "");
 
 export class ErixConnector implements Connector {
   readonly id = "erix";
+  readonly name = "ERIX";
+  // What Sarvam wrote for a spoken "ERIX" in the owner's own sessions (activity record, 11 Dec 2026), and its Telugu forms.
+  readonly heardAs = ["Eric", "Eric's", "Erics", "Eriks", "ERAX", "E-R-I-X", "E-R-A-X", "ఎరిక్స్", "ఈరిక్స్"];
   readonly apiBase: string; // also the issuer ERIX names on its way back
   readonly connectUi: string;
   private file: string;

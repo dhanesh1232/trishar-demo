@@ -1,17 +1,19 @@
-// The one Trishar flow: list pending follow-ups, read back a reminder, save it only
-// after the owner says yes. Replies are built here from data, never written by the
-// model, so the read-back always matches exactly what gets saved.
+// The one Trishar flow: list pending follow-ups, save a reminder (at once when Guard's table
+// allows it, else after a read-back and the owner's yes), and take the last save back on "undo".
+// Replies are built here from data, never written by the model, so they match what gets saved.
 import { randomUUID } from "node:crypto";
-import { shownWhen, spokenWhen } from "./words.ts";
+import { shownWhen, spokenWhen } from "./mouth.ts";
 
 export type Lang = "te" | "en";
 export type Range = "all" | "today" | "tomorrow" | "overdue" | "week";
 export type Intent = {
-  intent: "list_pending" | "set_reminder" | "confirm" | "cancel" | "unknown";
+  intent: "list_pending" | "set_reminder" | "reminders" | "confirm" | "cancel" | "undo" | "unknown";
   date: string | null; // YYYY-MM-DD, India time
   time: string | null; // HH:MM, 24-hour
   lang: Lang;
   range?: Range; // which follow-ups list_pending means; "all" when no day was said
+  remove?: boolean; // reminders: the owner asked to remove one
+  to?: { date: string | null; time: string | null }; // reminders: move them to this day and/or time; date and time above pick which
 };
 export type Customer = { id: string; name: string; name_te: string; phone: string; followUp: boolean; dueInDays?: number };
 export type Reminder = {
@@ -22,15 +24,20 @@ export type Reminder = {
   createdAt: string;
 };
 export type Session = {
-  proposal?: { customers: Customer[]; at: string };
+  proposal?: { customers: Customer[]; at: string; move?: Reminder }; // `move`: the yes moves this saved reminder to `at`
   listed?: string[]; // ids in the last list: who "them" means
   last?: Record<string, number>; // wording used last time, per reply
+  // The last save, removal or move, until undone or UNDO_MS passes. `back` holds the rows as they were
+  // before a removal or move, which undo puts back; `moved` says it was a move.
+  undo?: { ids: string[]; customers: Customer[]; at: number; back?: Reminder[]; moved?: true };
 };
 /** `display` goes on the screen; `speech` goes to the voice. */
 export type Reply = { display: string; speech: string };
 
 const TZ = "Asia/Kolkata";
 const DAY_MS = 86_400_000;
+// Only the last save, and only for a short while: a late "undo" never removes reminders the owner has kept.
+const UNDO_MS = 5 * 60_000;
 
 export function istDate(now: Date, addDays = 0): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(now.getTime() + addDays * DAY_MS));
@@ -66,6 +73,7 @@ type Fill = {
   count: string; // "5"
   when: string; // "రేపు (29 నవం, ఆది) ఉదయం 10:00 కి" on screen, "రేపు ఉదయం 10 గంటలకు" spoken
   scope: string; // "due tomorrow" / "రేపు", for a filtered list
+  from?: string; // a moved reminder's old day and time
 };
 type Wording = (f: Fill) => string;
 
@@ -94,9 +102,45 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `So, ${f.when}, I'll remind you about ${f.names}. Should I go ahead?`,
     ],
     done: [
-      (f) => `Done. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} saved.`,
-      (f) => `Done. I'll remind you ${f.when}.`,
+      (f) => `Done. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} saved. Say undo to take it back.`,
+      (f) => `Done. I'll remind you ${f.when}. Say undo to take it back.`,
     ],
+    savedNow: [
+      (f) => `Done. A reminder for ${f.names}, ${f.when}. Say undo to take it back.`,
+      (f) => `Saved. I'll remind you about ${f.names}, ${f.when}. Say undo to take it back.`,
+    ],
+    alreadySaved: [(f) => `${f.names} already ${f.n === 1 ? "has" : "have"} a reminder ${f.when}. Nothing new was saved.`],
+    whoUnknown: [(f) => `I couldn't find ${f.names} in your customers, so nothing was saved. Please say the name again.`],
+    askMove: [(f) => `${f.names} already has a reminder ${f.from}. Shall I move it to ${f.when}?`],
+    moved: [
+      (f) => `Moved ${f.n === 1 ? "the reminder" : `${f.count} reminders`} for ${f.names} from ${f.from} to ${f.when}. Say undo to put ${f.n === 1 ? "it" : "them"} back.`,
+    ],
+    moveWho: [() => "Nothing was changed. Tell me whose reminder to move, for example: move Ravi's reminder to 4 pm."],
+    moveWhen: [() => "Nothing was changed. To what day or time should I move it? You can say, to tomorrow at four."],
+    movedBack: [(f) => `Okay, the old time is back for ${f.names}.`],
+    moveLater: [() => "I can't move a reminder yet, so nothing was changed."],
+    undone: [
+      (f) => `Okay, taken back. ${cap(f.count)} ${f.n === 1 ? "reminder" : "reminders"} removed.`,
+      (f) => `Taken back. No reminder for ${f.names}.`,
+    ],
+    nothingToUndo: [() => "There's nothing to undo right now.", () => "Nothing to take back right now."],
+    // Read from the saved list each time; `when` is the list itself.
+    savedFound: [
+      (f) => `I checked: ${f.n === 1 ? "1 saved reminder" : `${f.count} saved reminders`}. ${f.when}.`,
+      (f) => `${f.n === 1 ? "1 reminder is" : `${f.count} reminders are`} saved. ${f.when}.`,
+    ],
+    savedNone: [
+      (f) => `I checked: no saved reminder${f.names ? ` for ${f.names}` : ""}${f.scope ? ` ${f.scope}` : ""}.`,
+      (f) => `There's no saved reminder${f.names ? ` for ${f.names}` : ""}${f.scope ? ` ${f.scope}` : ""}. I checked.`,
+    ],
+    removeLater: [() => "I can't remove one reminder by name yet, so nothing was removed."],
+    removeWho: [() => "Nothing was removed. Tell me whose reminder to remove, for example: remove Ravi's reminder for tomorrow."],
+    removed: [
+      (f) => `Removed ${f.n === 1 ? "1 reminder" : `${f.count} reminders`}: ${f.when}. Say undo to bring ${f.n === 1 ? "it" : "them"} back.`,
+      (f) => `Done, ${f.n === 1 ? "1 reminder" : `${f.count} reminders`} removed: ${f.when}. Say undo to bring ${f.n === 1 ? "it" : "them"} back.`,
+    ],
+    restored: [(f) => `Okay, brought back the reminders for ${f.names}.`, (f) => `Put back. The reminders for ${f.names} are saved again.`],
+    savedUnread: [() => "I couldn't read the saved reminders just now, so I can't tell you. Please ask again."],
     cancelled: [() => "Okay, cancelled. Nothing saved.", () => "No problem. I didn't save anything."],
     ok: [() => "Okay.", () => "Alright."],
     nothing: [
@@ -128,7 +172,42 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `సరే. ${f.names} కి, ${f.when} reminder పెడతాను. పెట్టనా?`,
       (f) => `${f.when}, ${f.names} గురించి గుర్తు చేస్తాను. Save చేయనా?`,
     ],
-    done: [(f) => `Done. ${f.count} reminders save చేశాను.`, (f) => `Done. ${f.when} గుర్తు చేస్తాను.`],
+    done: [
+      (f) => `Done. ${f.count} reminders save చేశాను. వెనక్కి కావాలంటే undo అనండి.`,
+      (f) => `Done. ${f.when} గుర్తు చేస్తాను. వెనక్కి కావాలంటే undo అనండి.`,
+    ],
+    savedNow: [
+      (f) => `Done. ${f.names} కి, ${f.when} reminder పెట్టాను. వెనక్కి కావాలంటే undo అనండి.`,
+      (f) => `${f.when}, ${f.names} గురించి గుర్తు చేస్తాను. Save చేశాను. వెనక్కి కావాలంటే undo అనండి.`,
+    ],
+    alreadySaved: [(f) => `${f.names} కి ${f.when} reminder ఇప్పటికే ఉంది. కొత్తది ఏదీ save చేయలేదు.`],
+    whoUnknown: [(f) => `${f.names} మీ customers లో కనిపించలేదు, అందుకే ఏదీ save చేయలేదు. పేరు మళ్ళీ చెప్పండి.`],
+    askMove: [(f) => `${f.names} కి ఇప్పటికే ${f.from} reminder ఉంది. దాన్ని ${f.when} మార్చనా?`],
+    moved: [
+      (f) => `${f.names} ${f.n === 1 ? "reminder" : `${f.count} reminders`} మార్చాను: ${f.from} నుంచి, ఇప్పుడు ${f.when}. పాత time కావాలంటే undo అనండి.`,
+    ],
+    moveWho: [() => "ఏదీ మార్చలేదు. ఎవరి reminder మార్చాలో చెప్పండి. ఉదాహరణకి: రవి reminder ని 4 కి మార్చు."],
+    moveWhen: [() => "ఏదీ మార్చలేదు. ఏ రోజు, ఏ time కి మార్చాలి? ఉదాహరణకి: రేపు 4 కి."],
+    movedBack: [(f) => `సరే, ${f.names} reminder మళ్ళీ పాత time కి వచ్చింది.`],
+    moveLater: [() => "ఇప్పుడు reminder మార్చలేను, అందుకే ఏదీ మార్చలేదు."],
+    undone: [(f) => `సరే, వెనక్కి తీసుకున్నాను. ${f.count} reminders తీసేశాను.`, (f) => `వెనక్కి తీసుకున్నాను. ${f.names} కి reminder లేదు.`],
+    nothingToUndo: [() => "ఇప్పుడు వెనక్కి తీసుకోవడానికి ఏమీ లేదు.", () => "Undo చేయడానికి ఏమీ లేదు."],
+    savedFound: [
+      (f) => `చూశాను. ${f.n === 1 ? "ఒక reminder save అయి ఉంది" : `${f.count} reminders save అయి ఉన్నాయి`}. ${f.when}.`,
+      (f) => `${f.n === 1 ? "ఒక reminder ఉంది" : `${f.count} reminders ఉన్నాయి`}. ${f.when}.`,
+    ],
+    savedNone: [
+      (f) => `చూశాను. ${f.names ? `${f.names} కి ` : ""}${f.scope ? `${f.scope} ` : ""}ఏ reminder save అయి లేదు.`,
+      (f) => `${f.names ? `${f.names} కి ` : ""}${f.scope ? `${f.scope} ` : ""}reminder ఏమీ లేదు. చూశాను.`,
+    ],
+    removeLater: [() => "ఒక్క reminder ని పేరుతో తీసేయడం ఇంకా రాదు. ఏదీ తీసేయలేదు."],
+    removeWho: [() => "ఏదీ తీసేయలేదు. ఎవరి reminder తీసేయాలో చెప్పండి. ఉదాహరణకి: రవి reminder రేపటిది తీసేయి."],
+    removed: [
+      (f) => `${f.n === 1 ? "ఒక reminder" : `${f.count} reminders`} తీసేశాను: ${f.when}. మళ్ళీ కావాలంటే undo అనండి.`,
+      (f) => `Done. ${f.n === 1 ? "ఒక reminder" : `${f.count} reminders`} తీసేశాను: ${f.when}. మళ్ళీ కావాలంటే undo అనండి.`,
+    ],
+    restored: [(f) => `సరే, ${f.names} reminders మళ్ళీ పెట్టాను.`, (f) => `${f.names} reminders మళ్ళీ save చేశాను.`],
+    savedUnread: [() => "Save చేసిన reminders ఇప్పుడు చదవలేకపోయాను. మళ్ళీ అడగండి."],
     cancelled: [() => "సరే, cancel చేశాను. ఏదీ save చేయలేదు.", () => "పర్లేదు. ఏమీ save చేయలేదు."],
     ok: [() => "సరే.", () => "ఓకే."],
     nothing: [
@@ -240,6 +319,7 @@ const CALL_ENDS: Record<string, [en: string, te: string]> = {
   wrong_number: ["it was a wrong number", "అది wrong number"],
   hangup_without_report: ["the call ended, but no result came", "call అయింది, కానీ result రాలేదు"],
   // Nobody talked.
+  answered_silent: ["they picked up, but nothing was heard", "phone ఎత్తారు, కానీ ఏమీ వినపడలేదు"], // Trishar's own code, see callResult
   no_answer: ["they did not pick up", "phone ఎత్తలేదు"],
   timeout: ["they did not pick up", "phone ఎత్తలేదు"],
   busy: ["the line was busy", "line busy గా ఉంది"],
@@ -273,6 +353,8 @@ const CALL_ENDS: Record<string, [en: string, te: string]> = {
   not_called: ["the call did not go through", "call కాలేదు"],
 };
 const VAGUE = new Set(["completed", "hangup", "failed", "error", "not_called"]);
+/** No word came from the lead: a summary of such a call can only be made up, so none is shown or saved. */
+export const NOBODY_TALKED = new Set(["answered_silent", "no_answer", "timeout", "busy", "rejected", "cancel", "voicemail"]);
 
 /**
  * Which line tells how a call ended, from ERIX's codes in order of how exact they are. An exact
@@ -295,35 +377,99 @@ export function callEnd(codes: unknown[]): { code: string; unknown: string } {
 }
 export const callEndSaid = (lang: Lang, code: string): string => (CALL_ENDS[code] ?? CALL_ENDS.failed)[lang === "te" ? 1 : 0];
 
-type Options = { rng?: () => number };
+// Words heard where a name goes ("for them", "repu ki") that are not names.
+const NOT_NAMES = new Set(
+  ("them all everyone everybody those these the this that my our me us him her his it today tomorrow tonight morning evening " +
+    "afternoon night noon lunch pending follow followups customers customer people leads lead reminder reminders " +
+    "andari andariki andaru vaalla valla vaallaki vallaki repu eeroju ellundi ganta gantala gantalaki udayam sayantram madhyahnam ratri " +
+    "వాళ్ళ వాళ్ళకి అందరి అందరికీ రేపు ఈరోజు గంటల").split(" "),
+);
+/** Words heard where a name goes: "for Dhanesh", "call Dhanesh", "Dhanesh ki". */
+export const nameSaid = (said: string): string[] =>
+  [...said.normalize("NFC").matchAll(/\b(?:for|call|about)\s+([a-z]{3,})|([\p{L}\p{M}]{3,})\s+(?:ki|ku|కి|కు)(?![\p{L}\p{M}])/giu)]
+    .map((m) => m[1] ?? m[2])
+    .filter((w) => !NOT_NAMES.has(w.toLowerCase()));
 
-// `save` must throw on failure: then the proposal stays and no "Done" is said.
+// `remove` takes back saved reminders by id; without it nothing can be undone. `atOnce` is Guard's
+// decision for a reminder: save it at once, or read it back and wait for a yes (the default).
+// `saved` is the saved reminders as just read (undefined when they could not be read), and `said`
+// the owner's words, to find whom a question about them names. `drop` removes saved reminders by
+// id and returns the rows removed (given only when Guard's table lets a removal run at once);
+// `restore` puts rows back as they were (removed ones saved again, moved ones at their old time), for
+// undo. `move` saves the same rows at a new time and returns them as they were before (given only when
+// Guard's table lets a move run).
+type Options = {
+  rng?: () => number;
+  remove?: (ids: string[]) => void;
+  atOnce?: boolean;
+  saved?: Reminder[];
+  said?: string;
+  drop?: (ids: string[]) => Reminder[];
+  restore?: (rows: Reminder[]) => void;
+  move?: (rows: Reminder[]) => Reminder[];
+};
+
+// `save` and `remove` must throw on failure: then the proposal or the undo stays and no "Done" is said.
 export function respond(
   it: Intent,
   s: Session,
   now: Date,
   customers: Customer[],
   save: (reminders: Reminder[]) => void,
-  { rng = Math.random }: Options = {},
+  { rng = Math.random, remove, atOnce = false, saved, said = "", drop, restore, move }: Options = {},
 ): Reply {
   const lang = it.lang;
-  const say = (key: string, chosen: Customer[] = [], at?: Date, range: Range = "all"): Reply => {
+  // Never the same wording twice in a row for the same reply.
+  const pick = (key: string): Wording => {
     const options = WORDINGS[lang][key];
-    // Never the same wording twice in a row for the same reply.
     const last = s.last?.[key];
     let i = Math.floor(rng() * options.length);
     if (options.length > 1 && i === last) i = (i + 1) % options.length;
     s.last = { ...s.last, [key]: i };
-    const names = chosen.map((c) => (lang === "te" ? c.name_te : c.name));
-    const list = lang === "te" ? names.join(", ") : new Intl.ListFormat("en-IN", { type: "conjunction" }).format(names);
+    return options[i];
+  };
+  const join = (names: string[]) => (lang === "te" ? names.join(", ") : new Intl.ListFormat("en-IN", { type: "conjunction" }).format(names));
+  const say = (key: string, chosen: Customer[] = [], at?: Date, range: Range = "all"): Reply => {
+    const w = pick(key);
     const n = chosen.length;
-    const fill = { names: list, n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n), scope: SCOPE[lang][range] };
+    const fill = { names: join(chosen.map((c) => (lang === "te" ? c.name_te : c.name))), n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n), scope: SCOPE[lang][range] };
     return {
-      display: options[i]({ ...fill, when: at ? shownWhen(at, now, lang) + (lang === "te" ? " కి" : "") : "" }),
-      speech: options[i]({ ...fill, when: at ? spokenWhen(at, now, lang) : "" }),
+      display: w({ ...fill, when: at ? shownWhen(at, now, lang) + (lang === "te" ? " కి" : "") : "" }),
+      speech: w({ ...fill, when: at ? spokenWhen(at, now, lang) : "" }),
+    };
+  };
+  // A move says the old and the new day and time; several reminders can share one.
+  const sayMove = (key: string, chosen: Customer[], from: Date[], to: Date[]): Reply => {
+    const w = pick(key);
+    const whens = (ds: Date[], f: typeof shownWhen) => [...new Set(ds.map((d) => f(d, now, lang)))].join(lang === "te" ? ", " : " and ");
+    const n = from.length;
+    const fill = { names: join(chosen.map((c) => (lang === "te" ? c.name_te : c.name))), n, who: String(n), count: String(n), scope: "" };
+    return {
+      display: w({ ...fill, from: whens(from, shownWhen), when: whens(to, shownWhen) + (lang === "te" ? " కి" : "") }),
+      speech: w({ ...fill, from: whens(from, spokenWhen), when: whens(to, spokenWhen) }),
     };
   };
   const due = customers.filter((c) => c.followUp);
+  // One save for both paths; it is what "undo" takes back.
+  const saveNow = (chosen: Customer[], at: string, key: string): Reply => {
+    const createdAt = now.toISOString();
+    const rows = chosen.map((c) => ({ id: randomUUID(), customerId: c.id, customerName: c.name, at, createdAt }));
+    save(rows);
+    delete s.proposal;
+    s.undo = { ids: rows.map((r) => r.id), customers: chosen, at: now.getTime() };
+    return say(key, chosen, new Date(at));
+  };
+  // Customers the owner named: a whole word of the name (3+ letters), or the Telugu name.
+  const words = new Set(said.toLowerCase().normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean));
+  const heard = (name: string) => name.toLowerCase().split(/\s+/).some((w) => w.length >= 3 && words.has(w));
+  const meant = customers.filter((c) => heard(c.name) || (c.name_te !== c.name && c.name_te.length > 1 && said.normalize("NFC").includes(c.name_te)));
+  // Whom saved reminders are for, as customers (a lead from ERIX keeps its saved name).
+  const peopleOf = (rows: Reminder[]): Customer[] =>
+    [...new Map(rows.map((r) => [r.customerId, r])).values()].map((r) => {
+      const c = customers.find((x) => x.id === r.customerId);
+      return { id: r.customerId, name: r.customerName, name_te: c?.name_te ?? r.customerName, phone: "", followUp: false };
+    });
+  const clockOf = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 
   switch (it.intent) {
     case "list_pending": {
@@ -337,27 +483,122 @@ export function respond(
 
     case "set_reminder": {
       delete s.proposal;
-      // "Them" is whoever the last list named; before any list, everyone due.
-      const targets = s.listed ? due.filter((c) => s.listed!.includes(c.id)) : due;
+      // A name picks only that person. A name that matches no customer saves nothing, never everyone.
+      const unknown = meant.length ? undefined : nameSaid(said)[0];
+      if (unknown) return say("whoUnknown", [{ id: "", name: unknown, name_te: unknown, phone: "", followUp: false }]);
+      // Otherwise "them" is whoever the last list named; before any list, everyone due.
+      const targets = meant.length ? meant : s.listed ? due.filter((c) => s.listed!.includes(c.id)) : due;
       if (!targets.length) return say(s.listed ? "nobodyListed" : "nonePending");
       const at = it.date && it.time ? istInstant(it.date, it.time) : null;
       if (!at) return say("askWhen");
       if (at <= now) return say("past");
-      s.proposal = { customers: targets, at: at.toISOString() };
-      return say("readBack", targets, at);
+      // The same person at the same time is never saved twice.
+      const iso = at.toISOString();
+      const fresh = targets.filter((c) => !saved?.some((r) => r.customerId === c.id && r.at === iso));
+      if (!fresh.length) return say("alreadySaved", targets, at);
+      // One named person with one upcoming reminder at another time: ask to move it, never add a second one silently.
+      const upcoming = meant.length === 1 ? (saved ?? []).filter((r) => r.customerId === meant[0].id && new Date(r.at) > now) : [];
+      if (upcoming.length === 1 && move) {
+        s.proposal = { customers: meant, at: iso, move: upcoming[0] };
+        return sayMove("askMove", meant, [new Date(upcoming[0].at)], [at]);
+      }
+      // The reply names who and when, because nothing was read back before the save.
+      if (atOnce) return saveNow(fresh, iso, "savedNow");
+      s.proposal = { customers: fresh, at: iso };
+      return say("readBack", fresh, at);
     }
 
     case "confirm": {
       if (!s.proposal) return say("nothing");
-      const { customers: chosen, at } = s.proposal;
+      const { customers: chosen, at, move: was } = s.proposal;
       if (new Date(at) <= now) {
         delete s.proposal;
         return say("past");
       }
-      const createdAt = now.toISOString();
-      save(chosen.map((c) => ({ id: randomUUID(), customerId: c.id, customerName: c.name, at, createdAt })));
-      delete s.proposal;
-      return say("done", chosen, new Date(at));
+      if (was && move) {
+        const before = move([{ ...was, at }]);
+        delete s.proposal;
+        // Gone from the list meanwhile, the move saved it again: then undo removes it.
+        s.undo = before.length ? { ids: [], customers: [], at: now.getTime(), back: before, moved: true } : { ids: [was.id], customers: chosen, at: now.getTime() };
+        return sayMove("moved", chosen, [new Date(was.at)], [new Date(at)]);
+      }
+      return saveNow(chosen, at, "done");
+    }
+
+    case "undo": {
+      const last = s.undo;
+      if (!last || now.getTime() - last.at > UNDO_MS || !(last.back ? restore : remove)) {
+        delete s.undo;
+        return say("nothingToUndo");
+      }
+      if (last.back) {
+        // Undo of a removal or a move: the rows are put back as they were.
+        restore!(last.back);
+        delete s.undo;
+        return say(last.moved ? "movedBack" : "restored", peopleOf(last.back));
+      }
+      remove!(last.ids);
+      delete s.undo;
+      return say("undone", last.customers);
+    }
+
+    case "reminders": {
+      // Every fact here is read from the saved list just now; nothing unread is ever said.
+      if (!saved) return say("savedUnread");
+      const named = saved.filter((r) => heard(r.customerName) || meant.some((c) => c.id === r.customerId));
+      const anyone = meant.length > 0 || named.length > 0;
+      const rows = (anyone ? named : saved)
+        .filter((r) => !it.date || istDate(new Date(r.at)) === it.date)
+        .filter((r) => !it.time || clockOf(new Date(r.at)) === it.time)
+        .sort((a, b) => a.at.localeCompare(b.at));
+      const nameOf = (r: Reminder) => (lang === "te" ? (customers.find((c) => c.id === r.customerId)?.name_te ?? r.customerName) : r.customerName);
+      const day = !it.date ? "" : it.date === istDate(now) ? (lang === "te" ? "ఈరోజు" : "today") : it.date === istDate(now, 1) ? (lang === "te" ? "రేపు" : "tomorrow") : lang === "te" ? "ఆ రోజు" : "on that day";
+      const who = join([...new Set([...meant.map((c) => (lang === "te" ? c.name_te : c.name)), ...named.map(nameOf)])]);
+      const fill = { names: who, n: rows.length, who: String(rows.length), count: String(rows.length), scope: day };
+      let reply: Reply;
+      if (!rows.length) {
+        const w = pick("savedNone");
+        reply = { display: w({ ...fill, when: "" }), speech: w({ ...fill, when: "" }) };
+      } else {
+        // One line per time: "Ravi Kumar and Asha Rao, tomorrow (Mon, 14 Dec), 10:00 am, twice".
+        const byAt = new Map<string, Reminder[]>();
+        for (const r of rows) byAt.set(r.at, [...(byAt.get(r.at) ?? []), r]);
+        const lines = (when: typeof shownWhen) =>
+          [...byAt].map(([at, group]) => {
+            const names = [...new Set(group.map(nameOf))];
+            const extra = group.length > names.length ? (lang === "te" ? `, ${group.length} సార్లు` : `, ${group.length === 2 ? "twice" : `${group.length} times`}`) : "";
+            return `${join(names)}, ${when(new Date(at), now, lang)}${extra}`;
+          }).join("; ");
+        // A removal names someone, so "remove the reminders" alone never empties the whole list.
+        if (it.remove && drop && anyone) {
+          const gone = drop(rows.map((r) => r.id));
+          s.undo = { ids: [], customers: [], at: now.getTime(), back: gone };
+          const w = pick("removed");
+          return { display: w({ ...fill, when: lines(shownWhen) }), speech: w({ ...fill, when: lines(spokenWhen) }) };
+        }
+        const w = pick("savedFound");
+        reply = { display: w({ ...fill, when: lines(shownWhen) }), speech: w({ ...fill, when: lines(spokenWhen) }) };
+      }
+      if (it.to) {
+        // A move names someone, and changes only that person's reminders.
+        if (!anyone) return say("moveWho");
+        if (!rows.length) return reply; // the checked "none"
+        const to = it.to;
+        if (!to.date && !to.time) return say("moveWhen");
+        if (!move) return say("moveLater");
+        const next = rows.map((r) => ({ r, at: istInstant(to.date ?? istDate(new Date(r.at)), to.time ?? clockOf(new Date(r.at))) }));
+        if (next.some(({ at }) => !at || at <= now)) return say("past");
+        const moved = next.map(({ r, at }) => ({ ...r, at: at!.toISOString() }));
+        if (moved.every((m, i) => m.at === rows[i].at)) return say("alreadySaved", peopleOf(rows), new Date(rows[0].at));
+        const before = move(moved);
+        s.undo = { ids: [], customers: [], at: now.getTime(), back: before, moved: true };
+        return sayMove("moved", peopleOf(rows), rows.map((r) => new Date(r.at)), moved.map((m) => new Date(m.at)));
+      }
+      if (!it.remove) return reply;
+      // Named and nothing matched: the checked "none" already says nothing is there to remove.
+      if (drop && anyone) return reply;
+      const later = say(drop ? "removeWho" : "removeLater");
+      return { display: `${reply.display} ${later.display}`, speech: `${reply.speech} ${later.speech}` };
     }
 
     case "cancel":

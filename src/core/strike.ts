@@ -1,18 +1,18 @@
 // Strike: what Trishar does in ERIX: a note, a stage move, a WhatsApp message, a phone call.
 // Always in two steps. `propose` changes nothing and returns what would happen; `carryOut`
-// runs only after the owner's own yes (src/guard.ts), with exactly the proposed arguments.
+// runs only after the owner's own yes (src/core/guard.ts), with exactly the proposed arguments.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { Refused, type Connector } from "./connectors/base.ts";
+import { Refused, type Connector } from "../connectors/base.ts";
 import { read } from "./mark.ts";
 
 type Args = Record<string, unknown>;
 export type Kind = "whatsapp" | "call" | "note" | "stage";
 export const STRIKE: Record<string, Kind> = {
-  erix_send_whatsapp: "whatsapp",
-  erix_start_call: "call",
-  erix_add_note: "note",
-  erix_update_lead_stage: "stage",
+  erix_connect_whatsapp_send: "whatsapp",
+  erix_connect_voice_start_call: "call",
+  erix_crm_notes_add: "note",
+  erix_crm_contacts_move_stage: "stage",
 };
 
 /** A Strike that waits for the owner's answer. */
