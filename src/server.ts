@@ -16,7 +16,7 @@ import { awaited, callCheck, erixFailed, erixPeople, erixTurn, level, recall, ty
 import { cost, Limits } from "./app/limits.ts";
 import { whoami } from "./core/mark.ts";
 import {
-  clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, warmLine, wholeClip,
+  BACKUPS, clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, warmLine, wholeClip,
   type Voice,
 } from "./ai/sarvam.ts";
 
@@ -795,6 +795,7 @@ serve({ fetch: app.fetch, port: PORT, hostname: "0.0.0.0" }, (info) => {
   console.log(`erix: ${erix.status()} (${erix.apiBase})`);
   if (ERIX_REMOTE) console.warn("erix: TRISHAR_ERIX_REMOTE=true, so anyone who can open this page through a tunnel can use the ERIX connection");
   console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
+  if (voiceOn) console.log(`voice backups: ${BACKUPS.map((b) => b.name).join(", ") || "none (CARTESIA_API_KEY and ELEVENLABS_API_KEY are not set)"}`);
   if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");
   console.log(`understanding: ${claudeOn ? "Claude, with quick rules for clear phrases" : "quick rules, ANTHROPIC_API_KEY missing"}`);
   void warmUp();

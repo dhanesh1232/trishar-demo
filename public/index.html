@@ -526,7 +526,8 @@
       player.onended = () => (setState(""), then?.());
       player.onerror = () => {
         setState("");
-        const n = bubble("note", "The voice reply didn't play. The text is above.");
+        // Sarvam and every backup voice failed: the reply is still on screen, and typing still works.
+        const n = bubble("note", "Voice is not working right now. The reply is above. You can keep typing in the box below.");
         button(n, "Try voice again", () => (n.remove(), speak(id, where, then)));
       };
       player.play().catch((err) => {

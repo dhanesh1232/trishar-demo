@@ -179,6 +179,49 @@ test("text-to-speech failing or hanging: the text still arrives, audio fails fas
   reset();
 });
 
+test("backup voices: Sarvam down, Cartesia speaks; Cartesia down too, ElevenLabs speaks; all down, the page is told", async () => {
+  const keys = { CARTESIA_API_KEY: "test-cartesia-key-51d0", ELEVENLABS_API_KEY: "test-eleven-key-a3f2" };
+  const backed = await startApp(fake.url, { ...keys, CARTESIA_BASE_URL: fake.url, ELEVENLABS_BASE_URL: fake.url });
+  const speech = async () => {
+    const r = await (await say(backed.url, sid(), "which customers have pending follow-ups")).json();
+    return fetch(`${backed.url}/api/speech/${r.speechId}`);
+  };
+  try {
+    assert.match(backed.logs(), /voice backups: cartesia, elevenlabs/);
+    fake.backup.length = 0;
+    fake.mode.tts = "500";
+    let audio = await speech();
+    assert.equal(audio.status, 200, "Cartesia spoke");
+    assert.ok((await audio.arrayBuffer()).byteLength > 0);
+    assert.equal(fake.backup.length, 1);
+    const c = fake.backup[0];
+    assert.equal(c.path, "/tts/bytes");
+    assert.equal(c.headers.authorization, `Bearer ${keys.CARTESIA_API_KEY}`);
+    assert.equal(c.headers["cartesia-version"], "2026-08-14");
+    assert.deepEqual([c.body.model_id, c.body.language, (c.body.output_format as { container: string }).container], ["sonic-3.6", "en", "mp3"]);
+    assert.match(String(c.body.transcript), /Ramesh/);
+
+    fake.mode.cartesia = "500";
+    audio = await speech();
+    assert.equal(audio.status, 200, "ElevenLabs spoke");
+    const e = fake.backup.at(-1)!;
+    assert.match(e.path, /^\/v1\/text-to-speech\/[^/]+\/stream\?output_format=mp3_44100_128$/);
+    assert.equal(e.headers["xi-api-key"], keys.ELEVENLABS_API_KEY);
+    assert.deepEqual([e.body.model_id, e.body.language_code], ["eleven_v4_turbo", "en"]);
+
+    fake.mode.eleven = "500";
+    audio = await speech();
+    assert.equal(audio.status, 502, "no voice at all: the page shows the text and says voice is not working");
+    assert.equal((await audio.json()).code, "TTS_FAILED");
+    assert.match(backed.logs(), /trying cartesia[\s\S]*trying elevenlabs/);
+    assert.doesNotMatch(backed.logs(), /test-cartesia-key|test-eleven-key|Ramesh/, "no key and no reply text in the log");
+  } finally {
+    Object.assign(fake.mode, { cartesia: "ok", eleven: "ok" });
+    reset();
+    await backed.stop();
+  }
+});
+
 test("Guard's table: a reminder is saved at once, checked, exactly once; a yes or no after it saves nothing", async () => {
   reset();
   const s = sid();
