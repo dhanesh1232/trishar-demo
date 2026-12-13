@@ -86,6 +86,13 @@
     .brand i::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--bg); }
     .top small { color: var(--muted); font-size: .875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @media (max-width: 479px) { .top small { display: none; } } /* phones: a cut-off "your shop ass…" reads as broken */
+    /* The pages, as a row of tabs under the name: Talk is this page. */
+    .top { flex-wrap: wrap; }
+    .pages { order: 3; flex-basis: 100%; display: flex; gap: 4px; overflow-x: auto; padding-top: 4px; }
+    .pages a { flex: none; min-height: 40px; padding: 0 14px; border-radius: 20px; display: inline-flex; align-items: center; color: var(--muted); text-decoration: none; font-size: .875rem; font-weight: 600; white-space: nowrap; }
+    .pages a:hover { background: var(--surface-2); color: var(--text); }
+    .pages a[aria-current="page"] { background: var(--surface-2); color: var(--text); }
+    .pages a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     /* Hands-free switch: on, Trishar listens all the time and acts only after its name. */
     #handsfree {
       margin-left: auto; flex: none; white-space: nowrap; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 20px;
@@ -291,6 +298,12 @@
         <span class="brand"><i aria-hidden="true"></i>Trishar</span>
         <small>· your shop assistant</small>
         <button type="button" id="handsfree" aria-pressed="false" hidden><i aria-hidden="true"></i>Hands-free</button>
+        <nav class="pages" aria-label="Pages">
+          <a href="/" aria-current="page">Talk</a>
+          <a href="/sessions">History</a>
+          <a href="/voices">Voices</a>
+          <a href="/apps">Connected apps</a>
+        </nav>
       </header>
       <div id="banners" role="status"></div>
 

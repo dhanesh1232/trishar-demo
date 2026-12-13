@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Connected apps · Trishar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/console.css">
+  <style>
+    h1 { margin: 0; font-size: 28px; line-height: 1.2; }
+    .page > .muted { margin: -8px 0 0; }
+    .ws { margin: 0 0 12px; }
+    .ws b { font-size: 17px; }
+    ul.rows { list-style: none; margin: 0; padding: 0; }
+    ul.rows li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+    ul.rows li:first-child { border-top: 0; }
+    ul.rows li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .side { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .on { color: var(--ok); font-weight: 600; font-size: 14px; white-space: nowrap; }
+    .off { color: var(--muted); font-size: 14px; white-space: nowrap; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .actions button { min-height: 44px; padding: 0 18px; border-radius: 12px; font: inherit; font-weight: 600; cursor: pointer; }
+    .cta { border: 0; background: var(--accent); color: var(--accent-ink); }
+    .quiet { border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+    .actions button:disabled { opacity: .6; cursor: default; }
+    .err { color: var(--warn); }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <a class="logo" href="/"><i aria-hidden="true"></i>Trishar</a>
+    <nav aria-label="Pages">
+      <a href="/">Talk</a>
+      <a href="/sessions">History</a>
+      <a href="/voices">Voices</a>
+      <a href="/apps" aria-current="page">Connected apps</a>
+    </nav>
+  </header>
+  <main class="page">
+    <h1>Connected apps</h1>
+    <p class="muted">The apps Trishar works in for you. Nothing is sent, called or changed without your yes.</p>
+
+    <section class="box" aria-labelledby="erix-title">
+      <h2 id="erix-title">ERIX <span class="tag" id="erix-state">Checking…</span></h2>
+      <div id="erix" aria-live="polite"><p class="muted">Loading…</p></div>
+      <div class="actions" id="erix-actions"></div>
+    </section>
+
+    <section class="box" aria-labelledby="act-title">
+      <h2 id="act-title">What Trishar did <span class="muted">newest first</span></h2>
+      <ul class="rows" id="activity"><li><span class="muted">Loading…</span></li></ul>
+    </section>
+  </main>
+  <script>
+    // Every label is English, whatever language the owner spoke in. Data goes in with textContent only.
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, cls, ...kids) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      n.append(...kids);
+      return n;
+    };
+    // The tab's own session key, as the Talk page keeps it: ERIX's connect and disconnect ask for one.
+    let sid = sessionStorage.getItem("trishar.session");
+    if (!sid || !/^[0-9a-f]{32}$/.test(sid)) {
+      sid = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      sessionStorage.setItem("trishar.session", sid);
+    }
+    async function api(url, init = {}) {
+      const r = await fetch(url, { ...init, headers: { "x-session": sid, ...(init.headers ?? {}) } });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || body.success === false) throw new Error(body.error || "Trishar did not answer. Reload the page.");
+      return body;
+    }
+    const when = (iso) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+    const PERMS = [["crm:read", "Read leads and follow-ups"], ["crm:write", "Add notes, move stages"], ["whatsapp:send", "Send WhatsApp messages"], ["voice:call", "Place phone calls"]];
+    let watch = null;
+    async function loadErix() {
+      let s;
+      try {
+        s = await api("/api/connections/erix");
+      } catch (err) {
+        $("erix").replaceChildren(el("p", "err", err.message));
+        return null;
+      }
+      const actions = $("erix-actions");
+      actions.replaceChildren();
+      if (!s.available) {
+        $("erix-state").textContent = "Laptop only";
+        $("erix").replaceChildren(el("p", "muted", "Connected apps open only on the laptop that runs Trishar."));
+        return s;
+      }
+      const tag = $("erix-state");
+      tag.className = s.state === "connected" ? "tag ok" : s.state === "reconnect" ? "tag warn" : "tag";
+      tag.textContent = { connected: "Connected", reconnect: "Reconnect needed", disconnected: "Not connected" }[s.state];
+      if (s.state !== "connected") {
+        $("erix").replaceChildren(el("p", "muted", s.state === "reconnect"
+          ? "ERIX ended this connection. Connect again to carry on."
+          : "Connect ERIX to let Trishar read your leads and act for you. In ERIX you switch on what it may do: read leads, add notes and move stages, send WhatsApp messages, place calls."));
+        const b = el("button", "cta", s.state === "reconnect" ? "Reconnect ERIX" : "Connect ERIX");
+        b.type = "button";
+        b.onclick = () => connect(b);
+        actions.append(b);
+        return s;
+      }
+      clearInterval(watch);
+      if (s.unreachable) {
+        $("erix").replaceChildren(el("p", "muted", "ERIX is not answering right now. Trishar will try again when you ask."));
+      } else {
+        const on = new Set(s.permissions?.enabled ?? []);
+        $("erix").replaceChildren(
+          el("p", "ws", el("b", "", s.workspace ?? "ERIX"), el("span", "muted", ` · as ${s.actingAs ?? "you"}`)),
+          el("ul", "rows", ...PERMS.map(([scope, what]) => el("li", "", el("span", "", what), el("span", on.has(scope) ? "on" : "off", on.has(scope) ? "On" : "Off in ERIX")))),
+          ...(s.limits ? [el("p", "muted", `Today: WhatsApp ${s.limits.whatsappUsedToday}/${s.limits.whatsappPerDay} · Calls ${s.limits.callsUsedToday}/${s.limits.callsPerDay}`)] : []),
+        );
+      }
+      const d = el("button", "quiet", "Disconnect");
+      d.type = "button";
+      d.onclick = disconnect;
+      actions.append(d);
+      return s;
+    }
+    // The tab opens inside the tap, so the browser allows it; ERIX's address arrives a moment later.
+    async function connect(b) {
+      const tab = window.open("", "_blank");
+      b.disabled = true;
+      try {
+        const { url } = await api("/api/connections/erix/connect", { method: "POST" });
+        if (tab) (tab.opener = null), (tab.location = url);
+        else window.location.assign(url);
+        clearInterval(watch);
+        const until = Date.now() + 10 * 60_000; // ERIX gives 10 minutes to approve
+        watch = setInterval(async () => {
+          if (Date.now() > until || (await loadErix())?.state === "connected") clearInterval(watch);
+        }, 2000);
+      } catch (err) {
+        tab?.close();
+        $("erix").append(el("p", "err", err.message));
+      } finally {
+        b.disabled = false;
+      }
+    }
+    async function disconnect() {
+      if (!confirm("Disconnect ERIX? Trishar forgets the connection on this computer. You can connect again at any time.")) return;
+      try {
+        await api("/api/connections/erix/disconnect", { method: "POST" });
+      } catch (err) {
+        $("erix").append(el("p", "err", err.message));
+        return;
+      }
+      loadErix();
+    }
+
+    // What a record line says, in English.
+    const TOOLS = {
+      reminder: "Reminder", connect: "ERIX", erix_connect_whatsapp_send: "WhatsApp", erix_connect_voice_start_call: "Call",
+      erix_connect_voice_get_call: "Call result", erix_crm_notes_add: "Note", erix_crm_contacts_move_stage: "Stage",
+      erix_crm_followups_due: "Follow-ups", erix_crm_contacts_list: "Leads", erix_crm_contacts_get: "Lead",
+    };
+    const RESULTS = {
+      done: "done", asked: "waiting for your yes", cancelled: "cancelled", read: "read", failed: "failed", refused: "refused by ERIX",
+      removed: "removed", moved: "moved", undone: "taken back", question: "asked you", not_permitted: "not allowed in ERIX",
+    };
+    async function loadActivity() {
+      const ul = $("activity");
+      let body;
+      try {
+        body = await api("/api/activity");
+      } catch (err) {
+        ul.replaceChildren(el("li", "", el("span", "err", err.message)));
+        return;
+      }
+      const entries = (body.entries ?? []).slice(0, 25);
+      if (!entries.length) {
+        ul.replaceChildren(el("li", "", el("span", "muted", body.available === false ? "Shown only on the laptop that runs Trishar." : "Nothing yet. Ask Trishar on the Talk page.")));
+        return;
+      }
+      ul.replaceChildren(...entries.map((e) => el("li", "",
+        el("span", "", `${TOOLS[e.tool] ?? "Action"} ${RESULTS[e.result] ?? e.result}${e.who ? ` · ${e.who}` : ""}`),
+        el("span", "side", when(e.at)))));
+    }
+    loadErix();
+    loadActivity();
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && (loadErix(), loadActivity()));
+  </script>
+</body>
+</html>
