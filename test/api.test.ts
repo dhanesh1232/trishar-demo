@@ -298,6 +298,10 @@ test("sessions: each keeps its own conversation, a reload gets it back, and the 
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("x-robots-tag"), "noindex");
   assert.equal((await fetch(`${app.url}/api/history`)).status, 400, "no session key, no history");
+  const home = await fetch(`${app.url}/home`);
+  assert.equal(home.status, 200);
+  assert.match(await home.text(), /Pending follow-ups[\s\S]*Saved reminders[\s\S]*Done for you[\s\S]*Your hands/, "the home page, in English");
+  assert.equal((await fetch(`${app.url}/home`, { headers: { "x-forwarded-for": "203.0.113.9" } })).status, 403, "home is laptop only");
 });
 
 test("slow line: the mic opening warms the line to Sarvam, and a stuck voice start is tried once more", async () => {

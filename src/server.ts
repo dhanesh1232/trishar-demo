@@ -797,6 +797,13 @@ const sessionsPage = (c: Context) => {
 };
 app.get("/sessions", sessionsPage);
 app.get("/sessions/:id", sessionsPage);
+// The home screen (Trishar Console design): pending, reminders, what was done and ERIX, in English.
+// Laptop only, like the data it reads.
+app.get("/home", (c) => {
+  if (!local(c)) return c.text("Home opens only on the laptop that runs Trishar.", 403);
+  historyHeaders(c);
+  return c.html(readFileSync("public/home.html", "utf8"));
+});
 
 app.use("/*", serveStatic({ root: "./public" }));
 

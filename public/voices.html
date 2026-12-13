@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Trishar Voices</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/console.css">
   <style>
     :root {
       --bg: #f6f7f5; --surface: #ffffff; --text: #1c1f1e; --muted: #5b6360; --line: #dfe3e0;
@@ -44,6 +48,14 @@
   </style>
 </head>
 <body>
+  <div class="shell">
+  <nav aria-label="Main">
+    <span class="logo"><i aria-hidden="true"></i>Trishar</span>
+    <a href="/home">Home</a>
+    <a href="/">Talk</a>
+    <a href="/sessions">Sessions</a>
+    <a href="/voices" aria-current="page">Voice</a>
+  </nav>
   <main>
     <h1>Trishar voices</h1>
     <p>Replies in Telugu and English, as Trishar speaks them, and a sample line in Hindi, Tamil, Malayalam and Kannada, in every listed Sarvam voice. Listen and pick by ear; nothing is pre-picked. Each sample is made on its first play (about 2 seconds) and kept, so a second play is instant and costs nothing.</p>
@@ -56,6 +68,7 @@
     <p>"Heard back" is how much of a Telugu test line Sarvam's speech-to-text got right from each voice. All scored about the same, so it does not rank them.</p>
     <div class="grid" id="v3"></div>
   </main>
+  </div>
   <script>
     const $ = (id) => document.getElementById(id);
     const player = new Audio();

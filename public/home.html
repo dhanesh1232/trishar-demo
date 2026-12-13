@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Home · Trishar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/console.css">
+  <style>
+    /* The home screen of the Trishar Console design: what waits, what was done, and the way to talk. */
+    .hero { background: var(--ink); color: #ffffff; border-radius: 28px; padding: 32px 36px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 28px; }
+    .hero > div { flex: 1 1 420px; }
+    @media (max-width: 760px) { .hero { padding: 24px 20px; } .hero h1 { font-size: 32px; } }
+    .hero .day { color: var(--teal); font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; margin: 0; }
+    .hero h1 { margin: 6px 0 10px; font-size: 40px; line-height: 1.1; }
+    .hero p { margin: 0; color: var(--side-text); font-size: 18px; max-width: 520px; }
+    .hero p strong { color: #ffffff; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px; }
+    .chips span { min-height: 34px; padding: 0 14px; border-radius: 17px; background: rgb(255 255 255 / 8%); color: #e6efed; font-size: 14px; display: inline-flex; align-items: center; }
+    .talk { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--side-text); font-size: 14px; text-decoration: none; }
+    .talk i { width: 104px; height: 104px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 14px rgb(25 194 168 / 14%); display: grid; place-items: center; }
+    .talk svg { width: 40px; height: 40px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start; }
+    ul.rows { list-style: none; margin: 0; padding: 0; }
+    ul.rows li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+    ul.rows li:first-child { border-top: 0; }
+    ul.rows li span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    ul.rows .when { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .hands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .hands div { border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 2px; font-size: 15px; font-weight: 600; }
+    .hands div.off { border-style: dashed; }
+    .hands small { font-size: 13px; font-weight: 600; color: var(--ok); }
+    .hands div.off small { color: var(--muted); }
+    .err { color: var(--warn); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <nav aria-label="Main">
+      <span class="logo"><i aria-hidden="true"></i>Trishar</span>
+      <a href="/home" aria-current="page">Home</a>
+      <a href="/">Talk</a>
+      <a href="/sessions">Sessions</a>
+      <a href="/voices">Voice</a>
+      <div class="ws" id="ws"><b>ERIX</b><span id="ws-state">Checking…</span></div>
+    </nav>
+    <main>
+      <section class="hero" aria-labelledby="hello">
+        <div>
+          <p class="day" id="day"></p>
+          <h1 id="hello">Hello.</h1>
+          <p id="summary" aria-live="polite">Loading today…</p>
+          <div class="chips" aria-label="Things you can say">
+            <span>“Who has pending follow-ups?”</span>
+            <span>“Set a reminder for Ravi tomorrow at 10 am”</span>
+            <span>“Send Ravi a WhatsApp”</span>
+          </div>
+        </div>
+        <a class="talk" href="/" aria-label="Talk to Trishar">
+          <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#0e1a18" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></i>
+          Say “Trishar”, or tap to talk
+        </a>
+      </section>
+
+      <div class="grid">
+        <section class="box" aria-labelledby="p-title">
+          <h2 id="p-title">Pending follow-ups <span class="tag warn" id="p-count">0</span></h2>
+          <ul class="rows" id="pending"><li><span class="muted">Loading…</span></li></ul>
+        </section>
+        <section class="box" aria-labelledby="r-title">
+          <h2 id="r-title">Saved reminders <span class="tag" id="r-count">0</span></h2>
+          <ul class="rows" id="reminders"><li><span class="muted">Loading…</span></li></ul>
+        </section>
+        <section class="box" aria-labelledby="a-title">
+          <h2 id="a-title">Done for you <span class="muted">newest first</span></h2>
+          <ul class="rows" id="activity"><li><span class="muted">Loading…</span></li></ul>
+        </section>
+        <section class="box" aria-labelledby="h-title">
+          <h2 id="h-title">Your hands <a href="/" class="muted">Open Talk</a></h2>
+          <div class="hands" id="hands"></div>
+          <p class="muted" id="hands-note"></p>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script>
+    // English only: every label here is English, and names are shown as ERIX or the shop wrote them
+    // in English. Data is placed with textContent only.
+    const $ = (id) => document.getElementById(id);
+    const TZ = "Asia/Kolkata";
+    const when = (iso) => new Date(iso).toLocaleString("en-IN", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    const day = (ymd) => new Date(`${ymd}T12:00:00+05:30`).toLocaleDateString("en-IN", { timeZone: TZ, weekday: "short", day: "numeric", month: "short" });
+    const get = async (url) => {
+      const r = await fetch(url, { headers: { "x-session": sessionStorage.getItem("trishar.session") ?? "" } });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || body.success === false) throw new Error(body.error || "Could not load this.");
+      return body;
+    };
+    function rows(ul, items, empty) {
+      ul.replaceChildren(...(items.length ? items : [[empty, ""]]).map(([text, side]) => {
+        const li = document.createElement("li");
+        const a = document.createElement("span");
+        a.textContent = text;
+        if (!items.length) a.className = "muted";
+        const b = Object.assign(document.createElement("span"), { className: "when", textContent: side });
+        li.append(a, b);
+        return li;
+      }));
+    }
+    const failed = (ul, err) => rows(ul, [], `${err.message} Reload the page to try again.`);
+
+    // What a record line says, in English, whatever language the owner spoke in.
+    const TOOLS = {
+      reminder: "Reminder", connect: "ERIX", erix_connect_whatsapp_send: "WhatsApp", erix_connect_voice_start_call: "Call",
+      erix_connect_voice_get_call: "Call result", erix_crm_notes_add: "Note", erix_crm_contacts_move_stage: "Stage",
+      erix_crm_followups_due: "Follow-ups", erix_crm_contacts_list: "Leads", erix_crm_contacts_get: "Lead",
+    };
+    const RESULTS = {
+      done: "done", asked: "waiting for your yes", cancelled: "cancelled", read: "read", failed: "failed", refused: "refused by ERIX",
+      removed: "removed", moved: "moved", undone: "taken back", question: "asked you", not_permitted: "not allowed in ERIX",
+    };
+    const line = (e) => `${TOOLS[e.tool] ?? "Action"} ${RESULTS[e.result] ?? e.result}${e.who ? ` · ${e.who}` : ""}`;
+
+    async function load() {
+      const now = new Date();
+      $("day").textContent = now.toLocaleDateString("en-IN", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" });
+      const h = Number(now.toLocaleString("en-GB", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }));
+      $("hello").textContent = h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : "Good evening.";
+
+      const [pending, reminders, activity, erix] = await Promise.allSettled([get("/api/pending"), get("/api/reminders"), get("/api/activity"), get("/api/connections/erix")]);
+
+      let nPending = 0, nReminders = 0, nToday = 0;
+      if (pending.status === "fulfilled") {
+        const list = pending.value.pending;
+        nPending = list.length;
+        $("p-count").textContent = String(nPending);
+        const today = now.toLocaleDateString("en-CA", { timeZone: TZ });
+        rows($("pending"), list.map((p) => [p.name, `${p.due < today ? "overdue since" : "due"} ${day(p.due)}`]), pending.value.unreachable ? "ERIX is not answering right now." : "No follow-ups pending. Nice.");
+      } else failed($("pending"), pending.reason);
+
+      if (reminders.status === "fulfilled") {
+        const upcoming = reminders.value.reminders.filter((r) => new Date(r.at) >= now).sort((a, b) => a.at.localeCompare(b.at));
+        nReminders = upcoming.length;
+        $("r-count").textContent = String(nReminders);
+        rows($("reminders"), upcoming.map((r) => [r.customerName, when(r.at)]), "No reminders yet. Say “Set a reminder for Ravi tomorrow at 10 am”.");
+      } else failed($("reminders"), reminders.reason);
+
+      if (activity.status === "fulfilled") {
+        const entries = activity.value.entries ?? [];
+        const today = now.toLocaleDateString("en-CA", { timeZone: TZ });
+        nToday = entries.filter((e) => new Date(e.at).toLocaleDateString("en-CA", { timeZone: TZ }) === today && /^(done|removed|moved)$/.test(e.result)).length;
+        rows($("activity"), entries.slice(0, 8).map((e) => [line(e), when(e.at)]), activity.value.available === false ? "Shown only on the laptop that runs Trishar." : "Nothing yet today.");
+      } else failed($("activity"), activity.reason);
+
+      $("summary").replaceChildren(
+        "Trishar did ", Object.assign(document.createElement("strong"), { textContent: `${nToday} ${nToday === 1 ? "thing" : "things"}` }),
+        ` for you today. ${nPending} ${nPending === 1 ? "follow-up is" : "follow-ups are"} pending and ${nReminders} ${nReminders === 1 ? "reminder is" : "reminders are"} saved.`,
+      );
+
+      const PERMS = [["crm:read", "Leads"], ["crm:write", "Notes and stages"], ["whatsapp:send", "WhatsApp"], ["voice:call", "Phone calls"]];
+      if (erix.status === "fulfilled" && erix.value.available) {
+        const s = erix.value;
+        const on = new Set(s.permissions?.enabled ?? []);
+        const connected = s.state === "connected" && !s.unreachable;
+        $("ws-state").textContent = connected ? s.workspace ?? "Connected" : s.state === "reconnect" ? "Reconnect needed" : "Not connected";
+        $("hands").replaceChildren(...PERMS.map(([scope, name]) => {
+          const ok = connected && on.has(scope);
+          const d = Object.assign(document.createElement("div"), { className: ok ? "" : "off" });
+          d.append(name, Object.assign(document.createElement("small"), { textContent: ok ? (scope === "crm:read" ? "On" : "On · asks first") : connected ? "Off in ERIX" : "Connect ERIX" }));
+          return d;
+        }));
+        $("hands-note").textContent = connected ? "Nothing is sent, called or changed without your yes." : "Open Talk and press Connect ERIX to let Trishar act for you.";
+      } else {
+        $("ws-state").textContent = "Laptop only";
+        $("hands-note").textContent = "ERIX shows only on the laptop that runs Trishar.";
+      }
+    }
+    load();
+  </script>
+</body>
+</html>
