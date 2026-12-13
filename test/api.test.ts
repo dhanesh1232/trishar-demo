@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { request } from "node:http";
 import { after, before, test } from "node:test";
 import { KEYS, startApp } from "./app.ts";
@@ -579,4 +581,28 @@ test("daily spend cap: past it the app keeps working in text-only demo mode", as
   } finally {
     await capped.stop();
   }
+});
+
+test("monthly spend cap: past it, text-only until the 1st; spend is kept in whole paise and an old file carries over", async () => {
+  const month = await startApp(fake.url, { DAILY_SPEND_CAP_INR: "200", MONTHLY_SPEND_CAP_INR: "0.2" });
+  try {
+    await speak(month.url, sid(), "Which customers have pending follow-ups?");
+    const status = await (await fetch(`${month.url}/api/status`)).json();
+    assert.deepEqual([status.capped, status.cap, status.voice], [true, "month", false]);
+    assert.match((await (await say(month.url, sid(), "which customers have pending follow-ups")).json()).notice, /This month's spend limit is reached.*until the 1st/);
+  } finally {
+    await month.stop();
+  }
+  const { Limits } = await import("../src/app/limits.ts");
+  const dir = mkdtempSync(join(tmpdir(), "spend-"));
+  const file = join(dir, "spend.json");
+  const now = Date.parse("2026-12-13T08:00:00Z");
+  writeFileSync(file, JSON.stringify({ day: "2026-12-13", inr: 31.041035 })); // the file from before the monthly cap
+  const l = new Limits({ perMinute: 10, perDay: 200, capInr: 200, monthCapInr: 3000, file });
+  assert.deepEqual(l.spentPaise(now), { day: 3105, month: 3105 }, "rupees carried over as whole paise, rounded up");
+  l.spend(0.144, now); // one speech-to-text call
+  assert.deepEqual(l.spentPaise(now), { day: 3120, month: 3120 });
+  assert.deepEqual(l.spentPaise(Date.parse("2026-12-14T08:00:00Z")), { day: 0, month: 3120 }, "a new day starts at 0; the month keeps counting");
+  assert.deepEqual(l.spentPaise(Date.parse("2027-01-01T08:00:00Z")), { day: 0, month: 0 });
+  assert.ok(Number.isInteger(JSON.parse(readFileSync(file, "utf8")).monthPaise));
 });
