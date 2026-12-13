@@ -343,12 +343,21 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
           undone = ids.length;
           note({ tool: "reminder", result: "undone", who: names(gone) });
         };
+        // A question about saved reminders is answered from the list read now; unreadable means "can't tell".
+        let onFile: Reminder[] | undefined;
+        if (u!.intent.intent === "reminders") {
+          try {
+            onFile = loadReminders();
+          } catch {
+            console.error("reminders: unreadable");
+          }
+        }
         reply = respond(u!.intent, s, now, people, (r) => {
           saveReminders(r);
           saved = r.length;
           // After a read-back the owner's yes saved it; otherwise Guard's table let it run at once.
           note({ tool: "reminder", result: "done", who: names(r), ...(u!.intent.intent === "confirm" ? { answer: "yes" as const } : { auto: true as const }) });
-        }, { remove, atOnce: level("reminder") === "ALLOW" });
+        }, { remove, atOnce: level("reminder") === "ALLOW", saved: onFile, said: text });
       } catch {
         if (u!.intent.intent === "undo") {
           console.error("undo: failed");

@@ -7,11 +7,12 @@ import { shownWhen, spokenWhen } from "./words.ts";
 export type Lang = "te" | "en";
 export type Range = "all" | "today" | "tomorrow" | "overdue" | "week";
 export type Intent = {
-  intent: "list_pending" | "set_reminder" | "confirm" | "cancel" | "undo" | "unknown";
+  intent: "list_pending" | "set_reminder" | "reminders" | "confirm" | "cancel" | "undo" | "unknown";
   date: string | null; // YYYY-MM-DD, India time
   time: string | null; // HH:MM, 24-hour
   lang: Lang;
   range?: Range; // which follow-ups list_pending means; "all" when no day was said
+  remove?: boolean; // reminders: the owner asked to remove one
 };
 export type Customer = { id: string; name: string; name_te: string; phone: string; followUp: boolean; dueInDays?: number };
 export type Reminder = {
@@ -109,6 +110,17 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
       (f) => `Taken back. No reminder for ${f.names}.`,
     ],
     nothingToUndo: [() => "There's nothing to undo right now.", () => "Nothing to take back right now."],
+    // Read from the saved list each time; `when` is the list itself.
+    savedFound: [
+      (f) => `I checked: ${f.n === 1 ? "1 saved reminder" : `${f.count} saved reminders`}. ${f.when}.`,
+      (f) => `${f.n === 1 ? "1 reminder is" : `${f.count} reminders are`} saved. ${f.when}.`,
+    ],
+    savedNone: [
+      (f) => `I checked: no saved reminder${f.names ? ` for ${f.names}` : ""}${f.scope ? ` ${f.scope}` : ""}.`,
+      (f) => `There's no saved reminder${f.names ? ` for ${f.names}` : ""}${f.scope ? ` ${f.scope}` : ""}. I checked.`,
+    ],
+    removeLater: [() => "I can't remove one reminder by name yet, so nothing was removed."],
+    savedUnread: [() => "I couldn't read the saved reminders just now, so I can't tell you. Please ask again."],
     cancelled: [() => "Okay, cancelled. Nothing saved.", () => "No problem. I didn't save anything."],
     ok: [() => "Okay.", () => "Alright."],
     nothing: [
@@ -150,6 +162,16 @@ const WORDINGS: Record<Lang, Record<string, Wording[]>> = {
     ],
     undone: [(f) => `సరే, వెనక్కి తీసుకున్నాను. ${f.count} reminders తీసేశాను.`, (f) => `వెనక్కి తీసుకున్నాను. ${f.names} కి reminder లేదు.`],
     nothingToUndo: [() => "ఇప్పుడు వెనక్కి తీసుకోవడానికి ఏమీ లేదు.", () => "Undo చేయడానికి ఏమీ లేదు."],
+    savedFound: [
+      (f) => `చూశాను. ${f.n === 1 ? "ఒక reminder save అయి ఉంది" : `${f.count} reminders save అయి ఉన్నాయి`}. ${f.when}.`,
+      (f) => `${f.n === 1 ? "ఒక reminder ఉంది" : `${f.count} reminders ఉన్నాయి`}. ${f.when}.`,
+    ],
+    savedNone: [
+      (f) => `చూశాను. ${f.names ? `${f.names} కి ` : ""}${f.scope ? `${f.scope} ` : ""}ఏ reminder save అయి లేదు.`,
+      (f) => `${f.names ? `${f.names} కి ` : ""}${f.scope ? `${f.scope} ` : ""}reminder ఏమీ లేదు. చూశాను.`,
+    ],
+    removeLater: [() => "ఒక్క reminder ని పేరుతో తీసేయడం ఇంకా రాదు. ఏదీ తీసేయలేదు."],
+    savedUnread: [() => "Save చేసిన reminders ఇప్పుడు చదవలేకపోయాను. మళ్ళీ అడగండి."],
     cancelled: [() => "సరే, cancel చేశాను. ఏదీ save చేయలేదు.", () => "పర్లేదు. ఏమీ save చేయలేదు."],
     ok: [() => "సరే.", () => "ఓకే."],
     nothing: [
@@ -321,7 +343,9 @@ export const callEndSaid = (lang: Lang, code: string): string => (CALL_ENDS[code
 
 // `remove` takes back saved reminders by id; without it nothing can be undone. `atOnce` is Guard's
 // decision for a reminder: save it at once, or read it back and wait for a yes (the default).
-type Options = { rng?: () => number; remove?: (ids: string[]) => void; atOnce?: boolean };
+// `saved` is the saved reminders as just read (undefined when they could not be read), and `said`
+// the owner's words, to find whom a question about them names.
+type Options = { rng?: () => number; remove?: (ids: string[]) => void; atOnce?: boolean; saved?: Reminder[]; said?: string };
 
 // `save` and `remove` must throw on failure: then the proposal or the undo stays and no "Done" is said.
 export function respond(
@@ -330,23 +354,26 @@ export function respond(
   now: Date,
   customers: Customer[],
   save: (reminders: Reminder[]) => void,
-  { rng = Math.random, remove, atOnce = false }: Options = {},
+  { rng = Math.random, remove, atOnce = false, saved, said = "" }: Options = {},
 ): Reply {
   const lang = it.lang;
-  const say = (key: string, chosen: Customer[] = [], at?: Date, range: Range = "all"): Reply => {
+  // Never the same wording twice in a row for the same reply.
+  const pick = (key: string): Wording => {
     const options = WORDINGS[lang][key];
-    // Never the same wording twice in a row for the same reply.
     const last = s.last?.[key];
     let i = Math.floor(rng() * options.length);
     if (options.length > 1 && i === last) i = (i + 1) % options.length;
     s.last = { ...s.last, [key]: i };
-    const names = chosen.map((c) => (lang === "te" ? c.name_te : c.name));
-    const list = lang === "te" ? names.join(", ") : new Intl.ListFormat("en-IN", { type: "conjunction" }).format(names);
+    return options[i];
+  };
+  const join = (names: string[]) => (lang === "te" ? names.join(", ") : new Intl.ListFormat("en-IN", { type: "conjunction" }).format(names));
+  const say = (key: string, chosen: Customer[] = [], at?: Date, range: Range = "all"): Reply => {
+    const w = pick(key);
     const n = chosen.length;
-    const fill = { names: list, n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n), scope: SCOPE[lang][range] };
+    const fill = { names: join(chosen.map((c) => (lang === "te" ? c.name_te : c.name))), n, who: lang === "te" ? `${n} మంది` : String(n), count: String(n), scope: SCOPE[lang][range] };
     return {
-      display: options[i]({ ...fill, when: at ? shownWhen(at, now, lang) + (lang === "te" ? " కి" : "") : "" }),
-      speech: options[i]({ ...fill, when: at ? spokenWhen(at, now, lang) : "" }),
+      display: w({ ...fill, when: at ? shownWhen(at, now, lang) + (lang === "te" ? " కి" : "") : "" }),
+      speech: w({ ...fill, when: at ? spokenWhen(at, now, lang) : "" }),
     };
   };
   const due = customers.filter((c) => c.followUp);
@@ -403,6 +430,43 @@ export function respond(
       remove(last.ids);
       delete s.undo;
       return say("undone", last.customers);
+    }
+
+    case "reminders": {
+      // Every fact here is read from the saved list just now; nothing unread is ever said.
+      if (!saved) return say("savedUnread");
+      const words = new Set(said.toLowerCase().normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean));
+      const heard = (name: string) => name.toLowerCase().split(/\s+/).some((w) => w.length >= 3 && words.has(w));
+      const meant = customers.filter((c) => heard(c.name) || (c.name_te !== c.name && c.name_te.length > 1 && said.normalize("NFC").includes(c.name_te)));
+      const named = saved.filter((r) => heard(r.customerName) || meant.some((c) => c.id === r.customerId));
+      const anyone = meant.length > 0 || named.length > 0;
+      const rows = (anyone ? named : saved)
+        .filter((r) => !it.date || istDate(new Date(r.at)) === it.date)
+        .sort((a, b) => a.at.localeCompare(b.at));
+      const nameOf = (r: Reminder) => (lang === "te" ? (customers.find((c) => c.id === r.customerId)?.name_te ?? r.customerName) : r.customerName);
+      const day = !it.date ? "" : it.date === istDate(now) ? (lang === "te" ? "ఈరోజు" : "today") : it.date === istDate(now, 1) ? (lang === "te" ? "రేపు" : "tomorrow") : lang === "te" ? "ఆ రోజు" : "on that day";
+      const who = join([...new Set([...meant.map((c) => (lang === "te" ? c.name_te : c.name)), ...named.map(nameOf)])]);
+      const fill = { names: who, n: rows.length, who: String(rows.length), count: String(rows.length), scope: day };
+      let reply: Reply;
+      if (!rows.length) {
+        const w = pick("savedNone");
+        reply = { display: w({ ...fill, when: "" }), speech: w({ ...fill, when: "" }) };
+      } else {
+        // One line per time: "Ravi Kumar and Asha Rao, tomorrow (Mon, 14 Dec), 10:00 am, twice".
+        const byAt = new Map<string, Reminder[]>();
+        for (const r of rows) byAt.set(r.at, [...(byAt.get(r.at) ?? []), r]);
+        const lines = (when: typeof shownWhen) =>
+          [...byAt].map(([at, group]) => {
+            const names = [...new Set(group.map(nameOf))];
+            const extra = group.length > names.length ? (lang === "te" ? `, ${group.length} సార్లు` : `, ${group.length === 2 ? "twice" : `${group.length} times`}`) : "";
+            return `${join(names)}, ${when(new Date(at), now, lang)}${extra}`;
+          }).join("; ");
+        const w = pick("savedFound");
+        reply = { display: w({ ...fill, when: lines(shownWhen) }), speech: w({ ...fill, when: lines(spokenWhen) }) };
+      }
+      if (!it.remove) return reply;
+      const later = say("removeLater");
+      return { display: `${reply.display} ${later.display}`, speech: `${reply.speech} ${later.speech}` };
     }
 
     case "cancel":

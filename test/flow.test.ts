@@ -143,6 +143,40 @@ test("wake word: the request after it, in the ways speech-to-text writes the nam
   }
 });
 
+test("saved reminders: every fact is read from the saved list; a remove request removes nothing yet", () => {
+  // As heard in the founder's test: these were sent to ERIX's model, which said a saved reminder did not exist.
+  for (const said of ["Please remove that Dhanesh reminder for tomorrow", "Remove Dhanesh reminder for tomorrow", "Can you show the reminders for tomorrow?", "Dhanesh reminder undi aa?", "Dhanesh reminder teeseyyi"]) {
+    assert.equal(fast(said, now)?.intent, "reminders", said);
+  }
+  assert.equal(rules("Remove Dhanesh reminder for tomorrow", now).remove, true);
+  assert.equal(rules("Can you show the reminders for tomorrow?", now).remove, false);
+  assert.equal(rules("Can you show the reminders for tomorrow?", now).date, "2026-11-29");
+  for (const said of ["Set reminder for them tomorrow at 10 am", "remind me about them tomorrow at 10", "Set a reminder, what time is free tomorrow?"]) {
+    assert.equal(rules(said, now).intent, "set_reminder", said);
+  }
+
+  const tomorrow10 = "2026-11-29T04:30:00.000Z";
+  const saved: Reminder[] = [
+    { id: "a", customerId: "erix-1", customerName: "Dhanesh", at: tomorrow10, createdAt: "" },
+    { id: "b", customerId: "erix-1", customerName: "Dhanesh", at: tomorrow10, createdAt: "" },
+    { id: "c", customerId: "c01", customerName: "Ramesh", at: "2026-11-30T04:30:00.000Z", createdAt: "" },
+  ];
+  const answer = (said: string, list: Reminder[] | undefined = saved) =>
+    respond(rules(said, now), {}, now, customers, () => assert.fail("nothing is saved"), { rng: () => 0, saved: list, said, remove: () => assert.fail("nothing is removed") }).display;
+
+  const removeAsked = answer("Please remove that Dhanesh reminder for tomorrow");
+  assert.match(removeAsked, /^I checked: 2 saved reminders\. Dhanesh, tomorrow .+10:00 am, twice\./);
+  assert.match(removeAsked, /nothing was removed/);
+  assert.doesNotMatch(removeAsked, /Ramesh/);
+  assert.match(answer("Can you show the reminders for tomorrow?"), /2 saved reminders\. Dhanesh/, "a day and no name: that day's reminders");
+  assert.match(answer("show my reminders"), /3 saved reminders\. Dhanesh, .+; Ramesh, /);
+  assert.match(answer("Lakshmi reminder undaa?"), /చూశాను\. లక్ష్మి కి ఏ reminder save అయి లేదు/, "a known name with none: said as checked, in Telugu");
+  assert.match(answer("Is there a Lakshmi reminder?"), /no saved reminder for Lakshmi/i);
+  assert.match(answer("show the reminders for tomorrow", []), /no saved reminder tomorrow/i);
+  const unread = respond(rules("show the reminders for tomorrow", now), {}, now, customers, () => {}, { saved: undefined, said: "show the reminders for tomorrow" });
+  assert.match(unread.display, /couldn't read/, "an unreadable list is never taken as empty");
+});
+
 test("undo: only the last save, once, within five minutes; only a whole phrase, in any of its forms", () => {
   for (const said of [
     "undo", "Undo cheyyi", "undo karo", "undo pannu", "venakki teesuko", "వెనక్కి తీసుకో", "wapas lo", "वापस लो", "take it back",

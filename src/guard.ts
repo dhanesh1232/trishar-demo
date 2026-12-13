@@ -3,7 +3,7 @@
 // changes something runs only after the owner's own yes in this session. The model proposes
 // tools and words; this file decides what happens.
 import type { Did } from "./activity.ts";
-import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, plainNo, plainYes, REMINDER_TOOL, rules } from "./brain.ts";
+import { askClaude, erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, negative, plainNo, plainYes, REMINDER_TOOL, rules, SAVED_TOOL } from "./brain.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "./connectors/base.ts";
 import { callEndSaid, erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
 import { callResult, names, people, read, tells, type CallEnded } from "./mark.ts";
@@ -297,6 +297,11 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
     for (let step = 0; move?.calls.length && step < MAX_STEPS; step++) {
       const results: { id: string; content: string }[] = [];
       for (const call of move.calls) {
+        // A question about saved reminders: Trishar's code reads them and answers, never the model.
+        if (call.name === SAVED_TOOL) {
+          const date = typeof call.args.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(call.args.date) ? call.args.date : null;
+          return turn({ display: "", speech: "" }, { via: "claude", intent: { intent: "reminders", date, time: null, lang, range: "all", remove: call.args.remove === true } });
+        }
         if (call.name === REMINDER_TOOL) {
           const { date, time } = call.args;
           return turn({ display: "", speech: "" }, {

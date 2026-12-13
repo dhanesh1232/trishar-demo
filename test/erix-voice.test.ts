@@ -21,10 +21,11 @@ const sid = () => randomBytes(16).toString("hex");
 const TUNNEL = { "cf-connecting-ip": "203.0.113.9" }; // what a request through cloudflared carries
 const RAVI = LEADS[0].id;
 const NOT_ALLOWED = /hasn't given me this permission|ఈ permission ఇవ్వలేదు/;
-// All the model is ever offered, sorted: the 9 ERIX tools Trishar knows and its own two.
+// All the model is ever offered, sorted: the 9 ERIX tools Trishar knows and its own three.
 const OFFERED = [
   "erix_connect_voice_get_call", "erix_connect_voice_start_call", "erix_connect_whatsapp_send", "erix_crm_contacts_get", "erix_crm_contacts_list",
-  "erix_crm_contacts_move_stage", "erix_crm_followups_due", "erix_crm_notes_add", "erix_whoami", "permission_missing", "trishar_set_reminder",
+  "erix_crm_contacts_move_stage", "erix_crm_followups_due", "erix_crm_notes_add", "erix_whoami", "permission_missing", "trishar_saved_reminders",
+  "trishar_set_reminder",
 ];
 
 // The reply of a turn, whether plain JSON or streamed (the last NDJSON line).
@@ -731,6 +732,17 @@ test("follow-ups come from ERIX while it is connected, and Trishar's reminders w
   const saved = await say(s, "Set reminder for them tomorrow at 10 am");
   assert.equal(saved.savedCount, 2, "Trishar's own reminder on ERIX's leads: saved at once, as Guard's table says");
   assert.match(saved.display, /Ravi Kumar and Asha Rao/);
+  // A question about the saved reminders is answered from the saved list, never by ERIX's model.
+  const claudeCalls = fake.calls.claude;
+  const asked = await say(s, "Remove Asha reminder for tomorrow");
+  assert.match(asked.display, /1 saved reminder|1 reminder is saved/);
+  assert.match(asked.display, /Asha Rao, tomorrow/);
+  assert.match(asked.display, /nothing was removed/);
+  assert.equal(fake.calls.claude, claudeCalls, "the rules caught it: ERIX's model was not asked");
+  fake.script = [{ tool: "trishar_saved_reminders", args: { date: null, remove: false } }];
+  const handed = await say(s, "Is anything saved for Ravi?");
+  assert.match(handed.display, /Ravi Kumar, tomorrow/, "ERIX's model handed the question back; Trishar read the list");
+  assert.doesNotMatch(handed.display, /Asha/);
   // With ERIX connected, an undo in the owner's own words stays with Trishar; ERIX's model has no undo.
   const back = await say(s, "please undo it");
   assert.equal(back.undone, true, "please undo it takes the reminders back");
