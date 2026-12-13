@@ -151,6 +151,8 @@ Decided 12 Dec 2026: not for the finale. Build later, and open it only on the la
 - Pipeline: Ears, Intent (rules first, then Claude), Mark (which lists), Guard (a read, so ALLOW;
   closing it is its undo), Strike (make the session, then read it back to verify), Memory (activity log), Mouth.
 - Size: about 3 hours with tests.
+- Gemini backup (decided 13 Dec 2026, after the finale): when Claude is down, `gemini-3.5-flash-lite` (Interactions API, `store=false`, `GEMINI_API_KEY`) reads what was said before the rules do; its cost counts in the ₹200 a day / ₹3,000 a month caps.
+- Remove the Cartesia and ElevenLabs backup voices (only Claude, Sarvam and Gemini are used); when Sarvam's voice is down, one retry, then text with "Voice is not working".
 
 ## Only if time is left: Memory, plan B (saved reminders into one Memory place)
 
