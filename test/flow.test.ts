@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { afterWake, clock, fast, neutral, rules } from "../src/core/intent.ts";
 import { istDate, respond, switchFor, type Customer, type Intent, type Reminder, type Session } from "../src/core/flow.ts";
 import { level, LEVELS } from "../src/core/guard.ts";
-import { spokenWhen } from "../src/core/mouth.ts";
+import { oneWord, spokenWhen } from "../src/core/mouth.ts";
 
 const customers: Customer[] = JSON.parse(readFileSync("data/customers.json", "utf8"));
 // Saturday 28 Nov 2026, 11:00 India time.
@@ -67,6 +67,12 @@ test("fast path answers only clear phrases; the rest goes to Claude", () => {
   assert.equal(fast("yes but make it 11 instead", now), null);
   assert.equal(fast("what's the weather", now), null);
   assert.ok(neutral("ok") && neutral("Yes please") && !neutral("avunu"));
+});
+
+test("the voice says ERIX and ECODrIx as one word, never letter by letter", () => {
+  assert.equal(oneWord("ERIX is already connected. ECODrIx made it.", "en"), "Erix is already connected. Ecodrix made it.");
+  assert.equal(oneWord("ERIX connect చేయండి", "te"), "ఎరిక్స్ connect చేయండి");
+  assert.equal(oneWord("Erixon and PERIX stay", "en"), "Erixon and PERIX stay", "only the whole name");
 });
 
 test("a permission that is off is named as the ERIX card names it", () => {

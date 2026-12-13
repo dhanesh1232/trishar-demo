@@ -7,6 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { keepTurn, record, recent, sessionId, sessionList, turnsOf, type Did } from "./core/memory.ts";
 import { claudeDown, claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
+import { oneWord } from "./core/mouth.ts";
 import { afterWake, askClaude, erixAction, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
@@ -124,7 +125,8 @@ naming.allowed = () => !limits.capped();
 naming.spent = (t) => limits.spend(cost.claude(t.input, t.output));
 // The Telugu voice reads a lead's name from Telugu script; the screen keeps ERIX's spelling.
 // Waits a moment for a name that is being written right now, never longer.
-const forVoice = async (speech: string, lang: Lang) => (lang === "te" ? (await namesReady(800), spokenNames(speech)) : speech);
+// ERIX and ECODrIx are said as one word.
+const forVoice = async (speech: string, lang: Lang) => oneWord(lang === "te" ? (await namesReady(800), spokenNames(speech)) : speech, lang);
 // From this machine itself: a loopback socket, a loopback Host, and none of the headers a
 // tunnel or proxy adds (cloudflared also connects from 127.0.0.1).
 const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
