@@ -436,6 +436,11 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         const again = s.proposal ? "Please say yes again." : "Please ask again.";
         return { status: 500, body: { success: false, error: `I couldn't save the reminders, so nothing was saved. ${again}`, code: "SAVE_FAILED" } };
       }
+      // Without ERIX the list is the demo's own: the owner hears these are sample customers.
+      if (!withErix && u!.intent.intent === "list_pending") {
+        const told = erixSay(said, "sample");
+        reply = { display: `${reply.display} ${told.display}`, speech: `${reply.speech} ${told.speech}` };
+      }
     }
     s.lang = said;
     if (withErix && !timedOut) recall((s.erix ??= {}), text, reply.display);

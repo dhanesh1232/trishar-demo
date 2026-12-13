@@ -246,6 +246,7 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
   en: {
     notPermitted: (f) => `ERIX hasn't given me this permission, boss${f.what ? `: "${f.what}"` : ""}. Switch it on in ERIX settings.`,
     needsErix: () => "That needs ERIX, boss. Press Connect ERIX, then switch on what I may do there: leads, notes and stages, WhatsApp, calls.",
+    sample: () => "These are sample customers. ERIX connects only on the owner's laptop.",
     reconnect: () => "The ERIX connection is gone. Please connect ERIX again.",
     limit: () => "Today's limit in ERIX is used up, boss. It starts again at midnight, or you can raise it in ERIX settings.",
     window: () => "This customer has not written in the last 24 hours, so a plain WhatsApp message can't go. Tell me an approved template's name and I'll send that.",
@@ -280,6 +281,7 @@ const ERIX: Record<Lang, Record<string, (f: ErixFill) => string>> = {
   te: {
     notPermitted: (f) => `ERIX లో ఈ permission ఇవ్వలేదు, boss${f.what ? `: "${f.what}"` : ""}. ERIX settings లో on చేయండి.`,
     needsErix: () => "దీనికి ERIX కావాలి, boss. Connect ERIX నొక్కండి. అక్కడ నేను ఏమి చేయొచ్చో on చేయండి: leads, notes, stages, WhatsApp, calls.",
+    sample: () => "ఇవి sample customers. ERIX owner laptop లో మాత్రమే connect అవుతుంది.",
     reconnect: () => "ERIX connection పోయింది. మళ్ళీ connect చేయండి.",
     limit: () => "ERIX లో ఈరోజు limit అయిపోయింది, boss. రాత్రి 12 తర్వాత మళ్ళీ మొదలవుతుంది, లేదా ERIX settings లో limit పెంచండి.",
     window: () => "ఈ customer గత 24 గంటల్లో message చేయలేదు, అందుకే plain WhatsApp message వెళ్ళదు. Approved template పేరు చెప్తే అది పంపుతాను.",
