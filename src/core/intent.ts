@@ -40,8 +40,8 @@ export const negative = (text: string) => NEG.test(norm(text)) || /pampaku|pampo
 // word and mean something else.
 const YES = new Set("yes yeah yep ok okay sure haan ha avunu avnu sare save confirm pettu send pampu pampandi pampinchu cheyyi cheyyandi go do done proceed fine alright correct parledu alaage alage అవును అవునండి సరే ఓకే హా యెస్ సేవ్ పెట్టు పంపు పంపండి పంపించు చేయి చెయ్యి చేయండి పర్లేదు అలాగే".split(" "));
 const YES_FILLER = new Set(["it", "please", "boss", "andi"]);
-// Words that only carry a yes along: "make it okay like that", "go ahead and do it right away".
-const ALONG = new Set(["ahead", "make", "like", "that", "this", "just", "then", "now", "and", "the", "same", "way", "right", "away"]);
+// Words that only carry a yes along: "make it okay like that", "go ahead and do it right away", "yes, make a call".
+const ALONG = new Set(["ahead", "make", "like", "that", "this", "just", "then", "now", "and", "the", "a", "an", "same", "way", "right", "away", "place"]);
 // The action's own word is a yes only for the action that waits: "ok call" for a call, never for a WhatsApp.
 const ACTION_YES: Record<string, string[]> = {
   call: ["call", "kaal", "కాల్"],
