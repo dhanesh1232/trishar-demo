@@ -10,6 +10,14 @@ const hourOf = (at: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone:
 const teDayPart = (h: number) => (h < 5 ? "రాత్రి" : h < 12 ? "ఉదయం" : h < 16 ? "మధ్యాహ్నం" : h < 20 ? "సాయంత్రం" : "రాత్రి");
 const TE_REL = ["ఈరోజు", "రేపు", "ఎల్లుండి"];
 
+// Product names said as one word, never spelled out letter by letter ("E-R-I-X"). The screen keeps
+// the written name; only the voice gets these.
+const ONE_WORD: [RegExp, en: string, te: string][] = [
+  [/\bECODrIx\b/gi, "Ecodrix", "ఎకోడ్రిక్స్"],
+  [/\bERIX\b/gi, "Erix", "ఎరిక్స్"],
+];
+export const oneWord = (speech: string, lang: Lang) => ONE_WORD.reduce((s, [re, en, te]) => s.replace(re, lang === "te" ? te : en), speech);
+
 /** Days from today, in India time: 0 today, 1 tomorrow, 2 the day after, else null. */
 export function daysAhead(at: Date, now: Date): number | null {
   const d = [0, 1, 2].find((n) => istDay(new Date(now.getTime() + n * DAY_MS)) === istDay(at));

@@ -1,4 +1,5 @@
-// Sarvam speech: Saaras for speech-to-text, Bulbul for text-to-speech. The key comes only
+// Sarvam speech: Saaras for speech-to-text, Bulbul for text-to-speech, with Cartesia and
+// ElevenLabs as backup voices (see BACKUPS). The key comes only
 // from the environment. Every call has a timeout, and errors carry a short code, never
 // Sarvam's text, so nothing the owner said can reach the logs.
 import { randomUUID } from "node:crypto";
@@ -59,15 +60,17 @@ export function warmLine(): void {
   warmTimer.unref();
 }
 
-async function post(path: string, body: FormData | string, firstByteMs: number, totalMs: number) {
-  const headers: Record<string, string> = { "api-subscription-key": key ?? "" };
-  if (typeof body === "string") headers["content-type"] = "application/json";
+const post = (path: string, body: FormData | string, firstByteMs: number, totalMs: number) =>
+  send(BASE + path, { "api-subscription-key": key ?? "" }, body, firstByteMs, totalMs);
+
+async function send(url: string, headers: Record<string, string>, body: FormData | string, firstByteMs: number, totalMs: number) {
+  if (typeof body === "string") headers = { ...headers, "content-type": "application/json" };
   const ctl = new AbortController();
   const first = setTimeout(() => ctl.abort(), firstByteMs);
   const total = setTimeout(() => ctl.abort(), totalMs);
   const stop = () => (clearTimeout(first), clearTimeout(total));
   try {
-    const res = await fetch(BASE + path, { method: "POST", headers, body, signal: ctl.signal });
+    const res = await fetch(url, { method: "POST", headers, body, signal: ctl.signal });
     clearTimeout(first);
     if (!res.ok) {
       await res.body?.cancel();
@@ -102,6 +105,69 @@ export async function synthesize(text: string, lang: Lang, v: Voice = voice, ext
   return post("/text-to-speech/stream", body, TTS_FIRST_BYTE_MS, TTS_TOTAL_MS);
 }
 
+// Backup voices, tried in this order when Sarvam's voice does not start. Both speak Telugu and
+// English and send MP3 (vendor docs, 13 Dec 2026: Cartesia /tts/bytes with sonic-3.6, ElevenLabs
+// /stream with eleven_v4_turbo). Each is on only when its key is set. The voice IDs default to
+// the vendors' example voices; pick one by ear and set CARTESIA_VOICE_ID or ELEVENLABS_VOICE_ID.
+const BACKUP_FIRST_BYTE_MS = 5000; // a new connection to a new host: more room than Sarvam's warm line
+const cartesia = { key: process.env.CARTESIA_API_KEY, base: process.env.CARTESIA_BASE_URL ?? "https://api.cartesia.ai", voice: process.env.CARTESIA_VOICE_ID || "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4" };
+const eleven = { key: process.env.ELEVENLABS_API_KEY, base: process.env.ELEVENLABS_BASE_URL ?? "https://api.elevenlabs.io", voice: process.env.ELEVENLABS_VOICE_ID || "JBFqnCBsd6RMkjVDRZzb" };
+type Opened = Awaited<ReturnType<typeof synthesize>>;
+export const BACKUPS: { name: string; open: (text: string, lang: Lang) => Promise<Opened> }[] = [
+  ...(cartesia.key
+    ? [{
+        name: "cartesia",
+        open: (text: string, lang: Lang) =>
+          send(
+            `${cartesia.base}/tts/bytes`,
+            { authorization: `Bearer ${cartesia.key}`, "cartesia-version": "2026-08-14" },
+            JSON.stringify({ model_id: "sonic-3.6", transcript: text, voice: { id: cartesia.voice }, language: lang, output_format: { container: "mp3", sample_rate: 24000, bit_rate: 128000 } }),
+            BACKUP_FIRST_BYTE_MS,
+            TTS_TOTAL_MS,
+          ),
+      }]
+    : []),
+  ...(eleven.key
+    ? [{
+        name: "elevenlabs",
+        open: (text: string, lang: Lang) =>
+          send(
+            `${eleven.base}/v1/text-to-speech/${encodeURIComponent(eleven.voice)}/stream?output_format=mp3_44100_128`,
+            { "xi-api-key": eleven.key! },
+            JSON.stringify({ text, model_id: "eleven_v4_turbo", language_code: lang }),
+            BACKUP_FIRST_BYTE_MS,
+            TTS_TOTAL_MS,
+          ),
+      }]
+    : []),
+];
+
+/** Opens the voice: Sarvam, once more on a stalled start, then each backup. Says which one answered. */
+async function openVoice(text: string, lang: Lang): Promise<Opened & { by: string }> {
+  let err: unknown;
+  try {
+    // A voice start stuck on a stalled connection is tried once more, on a new one.
+    const opened = await synthesize(text, lang).catch((e) => {
+      if (!(e instanceof SpeechError && e.message === "timed out")) throw e;
+      console.error("tts: timed out, trying once more");
+      return synthesize(text, lang);
+    });
+    return { ...opened, by: "sarvam" };
+  } catch (e) {
+    err = e;
+  }
+  for (const b of BACKUPS) {
+    if (!(err instanceof SpeechError)) break;
+    console.error(`tts: ${err.message}, trying ${b.name}`);
+    try {
+      return { ...(await b.open(text, lang)), by: b.name };
+    } catch (e) {
+      err = e;
+    }
+  }
+  throw err;
+}
+
 // A reply's audio, kept while it plays: the browser may ask for it again (Safari asks for byte
 // ranges, a replay button asks for all of it) and Sarvam is paid once.
 // shortcut: clips live in memory for 5 minutes on one process, fine for a demo server.
@@ -112,17 +178,12 @@ const CLIP_TTL_MS = 5 * 60_000;
 async function fill(clip: Clip): Promise<void> {
   const notify = () => clip.wake.splice(0).forEach((w) => w());
   try {
-    // A voice start stuck on a stalled connection is tried once more, on a new one.
-    const { res, stop } = await synthesize(clip.text, clip.lang).catch((err) => {
-      if (!(err instanceof SpeechError && err.message === "timed out")) throw err;
-      console.error("tts: timed out, trying once more");
-      return synthesize(clip.text, clip.lang);
-    });
+    const { res, stop, by } = await openVoice(clip.text, clip.lang);
     try {
       const reader = res.body!.getReader();
       for (let r = await reader.read(); !r.done; r = await reader.read()) {
         // The reply's length and language, never its words: to see whether long replies start late.
-        if (!clip.chunks.length) console.log(`tts: first sound in ${Date.now() - clip.at} ms (${clip.text.length} chars, ${clip.lang})`);
+        if (!clip.chunks.length) console.log(`tts: first sound in ${Date.now() - clip.at} ms (${clip.text.length} chars, ${clip.lang}${by === "sarvam" ? "" : `, ${by}`})`);
         clip.chunks.push(Buffer.from(r.value));
         notify();
       }

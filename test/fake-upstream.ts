@@ -9,9 +9,10 @@ export type Mode = "ok" | "500" | "hang" | "empty" | "drop-once" | "hang-once";
 export type Step = { tool: string; args?: Record<string, unknown> } | { text: string };
 export type Fake = {
   url: string;
-  mode: { stt: Mode; tts: Mode; claude: Mode; transcript: string };
+  mode: { stt: Mode; tts: Mode; claude: Mode; cartesia: Mode; eleven: Mode; transcript: string };
   audio?: Buffer; // real MP3 for browser tests; without it, filler bytes
-  calls: { stt: number; tts: number; claude: number };
+  calls: { stt: number; tts: number; claude: number; cartesia: number; eleven: number };
+  backup: { path: string; headers: Record<string, unknown>; body: Record<string, unknown> }[]; // each call to a backup voice (Cartesia, ElevenLabs)
   warms: number; // free HEAD requests that keep the line open
   script: Step[]; // the next ERIX steps, in order; after them it says "Okay."
   asked: { tools: string[]; last: string }[]; // each ERIX step: the tools it was offered and the newest message it got
@@ -19,6 +20,7 @@ export type Fake = {
   reads: Record<string, "confirm" | "cancel" | "unknown">; // its reading of a phrase the keyword rules do not know (another language), by the phrase
   telugu: Record<string, string>; // lead names as "Claude" writes them in Telugu script
   spoken: string[]; // every text the voice was asked to say
+  languages: string[]; // the language_code of each Sarvam voice call
   room: Record<string, number>; // max_tokens of the newest "Claude" call, by the first words of its system prompt
   close: () => Promise<void>;
 };
@@ -32,8 +34,9 @@ const body = (req: IncomingMessage) =>
 
 export async function startFake(): Promise<Fake> {
   const fake = {
-    mode: { stt: "ok", tts: "ok", claude: "ok", transcript: "Which customers have pending follow-ups?" },
-    calls: { stt: 0, tts: 0, claude: 0 },
+    mode: { stt: "ok", tts: "ok", claude: "ok", cartesia: "ok", eleven: "ok", transcript: "Which customers have pending follow-ups?" },
+    calls: { stt: 0, tts: 0, claude: 0, cartesia: 0, eleven: 0 },
+    backup: [],
     warms: 0,
     script: [],
     asked: [],
@@ -41,13 +44,24 @@ export async function startFake(): Promise<Fake> {
     reads: {},
     telugu: { "Ravi Kumar": "రవి కుమార్", "Asha Rao": "ఆశా రావు", "Imran Shaikh": "ఇమ్రాన్ షేక్" },
     spoken: [],
+    languages: [],
     room: {},
   } as unknown as Fake;
   const server = createServer(async (req, res) => {
     const raw = await body(req);
     if (req.method === "HEAD") return fake.warms++, void res.writeHead(200).end();
-    const service = req.url?.startsWith("/speech-to-text") ? "stt" : req.url?.startsWith("/text-to-speech") ? "tts" : "claude";
+    const url = req.url ?? "";
+    const service = url.startsWith("/speech-to-text")
+      ? "stt"
+      : url.startsWith("/text-to-speech")
+        ? "tts"
+        : url.startsWith("/tts/bytes")
+          ? "cartesia"
+          : url.startsWith("/v1/text-to-speech/")
+            ? "eleven"
+            : "claude";
     fake.calls[service]++;
+    if (service === "cartesia" || service === "eleven") fake.backup.push({ path: url, headers: req.headers, body: JSON.parse(raw.toString("utf8")) });
     const mode = fake.mode[service];
     if (mode === "hang") return; // never answers; the caller's timeout must fire
     if (mode === "hang-once") return void (fake.mode[service] = "ok");
@@ -59,8 +73,10 @@ export async function startFake(): Promise<Fake> {
       const transcript = mode === "empty" ? "" : (said ?? fake.mode.transcript);
       return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ transcript, language_code: "te-IN" }));
     }
-    if (service === "tts") {
-      fake.spoken.push(String(JSON.parse(raw.toString("utf8")).text ?? ""));
+    if (service === "tts" || service === "cartesia" || service === "eleven") {
+      const asked = JSON.parse(raw.toString("utf8"));
+      fake.spoken.push(String(asked.text ?? asked.transcript ?? ""));
+      if (service === "tts") fake.languages.push(String(asked.language_code));
       res.writeHead(200, { "content-type": "audio/mpeg" });
       if (fake.audio) return res.end(fake.audio);
       for (let i = 0; i < 4; i++) {

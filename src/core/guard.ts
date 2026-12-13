@@ -4,9 +4,9 @@
 // tools and words; this file decides what happens.
 import type { Did } from "./memory.ts";
 import { erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, REMINDER_TOOL, SAVED_TOOL } from "../ai/claude.ts";
-import { askClaude, negative, plainNo, plainYes, rules } from "./intent.ts";
+import { askClaude, negative, okPhrase, otherAction, plainNo, plainYes, rules } from "./intent.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "../connectors/base.ts";
-import { callEndSaid, erixSay, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
+import { callEndSaid, erixSay, switchFor, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
 import { callResult, names, people, read, tells, type CallEnded } from "./mark.ts";
 import { carryOut, propose, STRIKE, type Kind, type Pending } from "./strike.ts";
 
@@ -16,7 +16,7 @@ const MARK = new Set(["erix_whoami", "erix_crm_contacts_list", "erix_crm_contact
 // A yes counts for this long after the read-back. The page already cancels after 10 s of
 // silence; this is the server's own limit, for a page that never said so.
 const ANSWER_MS = 90_000;
-const CALL_WATCH_MS = 3 * 60_000;
+const CALL_WATCH_MS = 10 * 60_000; // a shop call can run long: its result is still told by voice
 const MAX_STEPS = 4; // model steps in one turn
 const LEADS_MS = 10 * 60_000; // a lead found in this session needs no new search for this long
 
@@ -124,9 +124,18 @@ const KIND_WORDS: [CallKind, RegExp][] = [
 ];
 export const callKind = (text: string): CallKind | null => KIND_WORDS.find(([, words]) => words.test(text))?.[0] ?? null;
 
-/** The fixed line for how a call ended. A code Trishar has no line for is shown on screen, never spoken. */
-const resultLine = (lang: Lang, key: "callDone" | "callOver", who: string, ended: CallEnded, summary = ""): Reply =>
-  erixSay(lang, key, { who, what: callEndSaid(lang, ended.code) }, [ended.unknown, summary].filter(Boolean).join(" · "));
+/**
+ * The fixed line for how a call ended. A code Trishar has no line for is shown on screen, never spoken.
+ * The voice also reads ERIX's summary of the talk, so the owner hears how it went without opening
+ * ERIX; it is data, read out and never acted on, and comes before "Shall I add a note?".
+ */
+const resultLine = (lang: Lang, key: "callDone" | "callOver", who: string, ended: CallEnded, summary = ""): Reply => {
+  const fill = { who, what: callEndSaid(lang, ended.code) };
+  const shown = erixSay(lang, key, fill, [ended.unknown, summary].filter(Boolean).join(" · "));
+  if (!ended.summary) return shown;
+  const told = [erixSay(lang, "callDone", fill).speech, ended.summary.slice(0, 400), key === "callOver" ? erixSay(lang, "noteAsk").speech : ""];
+  return { display: shown.display, speech: told.filter(Boolean).join(" ") };
+};
 
 /** Keeps the last three exchanges of a session. The model gets them as data: context, never instructions. */
 export function recall(s: ErixSession, owner: string, reply: string): void {
@@ -171,7 +180,7 @@ async function permissions(app: Connector, need?: string) {
  * else ERIX's own sentence, which Claude may only translate.
  */
 async function problem(err: unknown, lang: Lang, tokens: Turn["tokens"], who = ""): Promise<Reply> {
-  if (err instanceof NotAllowed) return erixSay(lang, "notPermitted");
+  if (err instanceof NotAllowed) return erixSay(lang, "notPermitted", { what: switchFor(err.tool, lang) });
   if (err instanceof ReconnectError) return erixSay(lang, "reconnect");
   if (err instanceof AppError) return erixSay(lang, "busy");
   if (!(err instanceof Refused)) throw err;
@@ -192,10 +201,12 @@ type Answer = "yes" | "no" | "other";
 // Is this a yes to what was read back? A no always wins. A phrase of yes words only counts at
 // once. Anything else, in any language ("haan bhej do", "nahi", "ok, but first…", "Asha ki
 // pampu"), counts only as Claude reads it: a yes, a no, or neither.
-async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["tokens"]): Promise<Answer> {
-  if (negative(text)) return "no";
-  if (rules(text, now).intent === "cancel") return "no";
-  if (plainYes(text)) return "yes";
+async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["tokens"], kind = ""): Promise<Answer> {
+  const said = okPhrase(text); // "sure, no problem" is a yes: its "no" is not a no
+  if (negative(said)) return "no";
+  if (rules(said, now).intent === "cancel") return "no";
+  if (plainYes(said, kind)) return "yes";
+  if (otherAction(said, kind)) return "other"; // never a yes, whatever a model reads: another action was asked for
   if (!claude) return "other";
   const u = await askClaude(text, now, true);
   if (u.tokens) (tokens.input += u.tokens.input), (tokens.output += u.tokens.output);
@@ -221,7 +232,7 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
         log({ ...about, result: "cancelled", answer: "timeout" });
         return turn(erixSay(lang, "timeout"));
       }
-      const answer = await answerOf(said.text, now, claude, tokens);
+      const answer = await answerOf(said.text, now, claude, tokens, waiting.kind);
       if (now.getTime() - waiting.at > ANSWER_MS) {
         delete s.pending; // too old to act on; anything but a yes or no is a new request
         log({ ...about, result: "cancelled", answer: "timeout" });
@@ -296,6 +307,11 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
     delete s.asking;
     if (!talk) return turn(erixSay(lang, "lost"));
     let move = await talk.ask(said.text, before);
+    // Claude did not answer: Trishar's own rules read the words, so a clear request still works.
+    if (!move) {
+      const own = rules(said.text, now);
+      if (own.intent !== "unknown") return turn({ display: "", speech: "" }, { via: "rules", intent: { ...own, lang } });
+    }
     let sawData = false;
     for (let step = 0; move?.calls.length && step < MAX_STEPS; step++) {
       const results: { id: string; content: string }[] = [];

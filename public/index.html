@@ -526,7 +526,8 @@
       player.onended = () => (setState(""), then?.());
       player.onerror = () => {
         setState("");
-        const n = bubble("note", "The voice reply didn't play. The text is above.");
+        // Sarvam and every backup voice failed: the reply is still on screen, and typing still works.
+        const n = bubble("note", "Voice is not working right now. The reply is above. You can keep typing in the box below.");
         button(n, "Try voice again", () => (n.remove(), speak(id, where, then)));
       };
       player.play().catch((err) => {
@@ -670,7 +671,7 @@
     let callWatch = null;
     function watchCall() {
       clearInterval(callWatch);
-      const until = Date.now() + 200_000;
+      const until = Date.now() + 600_000; // as long as the server follows the call (10 minutes)
       callWatch = setInterval(async () => {
         if (Date.now() > until) return clearInterval(callWatch);
         if (busy || rec || document.body.dataset.state === "speaking") return;
@@ -739,6 +740,7 @@
         if (!$("erix").hidden) loadActivity();
         if (r.erix?.callId) watchCall();
         if (r.connect) connectErix();
+        if (r.offerConnect) button(wait, "Connect ERIX", () => connectErix(), "cta"); // a tap, so the browser opens ERIX's tab
         setState("");
         await fillerDone; // the spoken reply waits for the "హా…" to finish
         const then = andThen(r);
@@ -845,7 +847,7 @@
       pill.textContent = { connected: "Connected", reconnect: "Reconnect needed", disconnected: "Not connected" }[s.state];
       const body = $("erix-body");
       if (s.state !== "connected") {
-        const why = s.state === "reconnect" ? "ERIX ended this connection. Connect again to carry on." : "Let Trishar read your leads and act for you in ERIX. You choose there what it may do.";
+        const why = s.state === "reconnect" ? "ERIX ended this connection. Connect again to carry on." : "Let Trishar read your leads and act for you in ERIX. You switch on there what it may do: read leads, add notes and move stages, send WhatsApp messages, place calls.";
         body.replaceChildren(el("p", "empty", why));
         button(body, s.state === "reconnect" ? "Reconnect ERIX" : "Connect ERIX", () => connectErix(), "cta");
         return s;

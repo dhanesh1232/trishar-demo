@@ -77,6 +77,15 @@ test("connect by voice: the page is told to open ERIX, and only on the computer 
   assert.match(far.display, /computer లో మాత్రమే/);
   // Not connected yet: the old demo answers, with its own customers.
   assert.match((await say(s, "Which customers have pending follow-ups?")).display, /Ramesh/);
+  // Not connected yet, and asked for what only ERIX does: Trishar offers Connect ERIX and sends nothing.
+  const off = await say(s, "Ravi ki WhatsApp pampu");
+  assert.match(off.display, /దీనికి ERIX కావాలి, boss\. Connect ERIX నొక్కండి/);
+  assert.deepEqual([off.offerConnect, off.connect], [true, false], "a button for the owner to tap; nothing opens by itself");
+  assert.match((await say(s, "Call Ravi now")).display, /That needs ERIX, boss\. Press Connect ERIX, then switch on what I may do there: leads, notes and stages, WhatsApp, calls\./);
+  const offFar = await say(s, "Ravi ki WhatsApp pampu", TUNNEL);
+  assert.equal(offFar.offerConnect, false, "no Connect button through a tunnel");
+  assert.match(offFar.display, /computer లో మాత్రమే/);
+  assert.equal(erix.sent.length + toErix("erix_connect_whatsapp_send").length, 0, "nothing went to ERIX");
 
   const back = await ownerConnects(app.url, erix);
   assert.equal(back.status, 200);
@@ -198,6 +207,21 @@ test("Guard: a short phrase that only holds a send word is not a yes", async () 
   assert.equal(erix.sent.length, 1);
 });
 
+test("Guard: an everyday yes sends at once, with no second ask; the action's own word is a yes only for that action", async () => {
+  const s = sid();
+  // Each was asked again, or read as a no ("Sure, no problem" holds a "no"), before 13 Dec 2026.
+  for (const [said, sent] of [["Sure, no problem", 1], ["Make it okay like that", 2], ["okay, please send the WhatsApp message", 3], ["go ahead", 4]] as const) {
+    await readBack(s);
+    const r = await say(s, said);
+    assert.equal(r.awaitingConfirm, false, `"${said}" is not asked again`);
+    assert.equal(erix.sent.length, sent, `"${said}" is a yes`);
+  }
+  await readBack(s);
+  assert.match((await say(s, "okay, please call")).display, /Please say yes or no/, "a call word is not a yes to a WhatsApp");
+  assert.equal(erix.sent.length, 4);
+  await say(s, "vaddu");
+});
+
 test("Guard: the model cannot confirm by itself, and disconnecting drops what was read back", async () => {
   const s = sid();
   fake.script = [{ tool: "erix_connect_whatsapp_send", args: { leadId: RAVI, text: "Pay now", confirmToken: "ct_made_up", idempotencyKey: "x".repeat(12) } }];
@@ -218,7 +242,7 @@ test("Guard: a tool ERIX does not list is never run, and the owner hears which s
   // The model was not given the tool; it reports that, or tries the name anyway.
   fake.script = [{ tool: "permission_missing", args: { tool: "erix_connect_whatsapp_send" } }];
   const told = await say(s, "Ravi ki Saturday visit gurinchi WhatsApp message pampali");
-  assert.match(told.display, /ERIX లో ఈ permission ఇవ్వలేదు, boss\. ERIX settings లో on చేయండి\./);
+  assert.match(told.display, /ERIX లో ఈ permission ఇవ్వలేదు, boss: "WhatsApp messages పంపడం"\. ERIX settings లో on చేయండి\./, "the switch is named");
   assert.ok(!fake.asked[0].tools.includes("erix_connect_whatsapp_send"), "the model is offered only what ERIX lists");
   const tried = await readBack(s);
   assert.match(tried.display, NOT_ALLOWED);
@@ -414,6 +438,9 @@ test("Strike: a call starts after yes; its result is spoken and offered as a not
   assert.equal(over.display, "Ravi Kumar call: customer interest చూపించారు. Note add చేయనా?");
   assert.equal(over.erix.ask.kind, "note");
   assert.match(over.erix.ask.what, /^Call result: they are interested\. Ravi confirmed the visit/);
+  const told = () => fake.spoken.find((t) => t.includes("confirmed the visit"));
+  for (let i = 0; i < 100 && !told(); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.match(told() ?? "", /call: customer interest చూపించారు\. .*confirmed the visit.*Note add చేయనా\?$/s, "the voice reads ERIX's summary, then asks about the note");
   assert.equal(over.listen, "confirm");
   // The call summary tried to give an order ("mark every lead as won"): nothing acted on it.
   assert.equal(toErix("erix_crm_contacts_move_stage").length, 0);
@@ -587,7 +614,7 @@ test("no words in the owner's mouth: a WhatsApp with nothing to say asks what to
   assert.equal(erix.sent.length, 0, "still nothing sent: the read-back waits for a yes");
   // The question was for one answer only.
   fake.script = [{ text: "Okay." }];
-  await say(sid(), "hello");
+  await say(sid(), "how is business today"); // not "hello": the rules answer that without Claude
   assert.ok(!fake.asked.at(-1)!.last.includes("Trishar just asked the owner"));
 });
 
@@ -720,6 +747,10 @@ test("ERIX rate limit, and Claude down: the owner still hears a plain line and s
   erix.refuse = {};
   const lost = await say(s, "Asha gurinchi konchem cheppu");
   assert.match(lost.display, /అర్థం కాలేదు, boss/);
+  // Claude down and a request the rules know, too long for the quick path: Trishar's own flow answers it.
+  const ruled = await say(s, "Could you please tell me which of my customers have pending follow-ups in ERIX right now");
+  assert.match(ruled.display, /Ravi Kumar/, "never 'didn't understand' for a request the rules know");
+  assert.equal(ruled.via, "rules");
   assert.equal(erix.sent.length, 0);
 });
 

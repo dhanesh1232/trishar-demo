@@ -6,8 +6,9 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { keepTurn, record, recent, sessionId, sessionList, turnsOf, type Did } from "./core/memory.ts";
-import { claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
-import { afterWake, askClaude, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
+import { claudeDown, claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
+import { oneWord } from "./core/mouth.ts";
+import { afterWake, askClaude, erixAction, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
 import { ConnectError, ErixConnector } from "./connectors/erix.ts";
 import { demoCheck } from "./app/demo-check.ts";
@@ -16,7 +17,7 @@ import { awaited, callCheck, erixFailed, erixPeople, erixTurn, level, recall, ty
 import { cost, Limits } from "./app/limits.ts";
 import { whoami } from "./core/mark.ts";
 import {
-  clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, warmLine, wholeClip,
+  BACKUPS, clipStream, firstAudio, getClip, parseVoice, retryClip, SpeechError, startSpeech, synthesize, transcribe, voice, voiceOn, voiceValid, warmLine, wholeClip,
   type Voice,
 } from "./ai/sarvam.ts";
 
@@ -124,7 +125,8 @@ naming.allowed = () => !limits.capped();
 naming.spent = (t) => limits.spend(cost.claude(t.input, t.output));
 // The Telugu voice reads a lead's name from Telugu script; the screen keeps ERIX's spelling.
 // Waits a moment for a name that is being written right now, never longer.
-const forVoice = async (speech: string, lang: Lang) => (lang === "te" ? (await namesReady(800), spokenNames(speech)) : speech);
+// ERIX and ECODrIx are said as one word.
+const forVoice = async (speech: string, lang: Lang) => oneWord(lang === "te" ? (await namesReady(800), spokenNames(speech)) : speech, lang);
 // From this machine itself: a loopback socket, a loopback Host, and none of the headers a
 // tunnel or proxy adds (cloudflared also connects from 127.0.0.1).
 const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
@@ -312,7 +314,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     let own: Understood | null = null;
     // Connected already, with Claude to answer: "which workspace is connected?" is a question
     // for ERIX, not a request to sign in again.
-    const asksErix = open && erix.status() === "connected" && claudeOn && !capped;
+    const asksErix = open && erix.status() === "connected" && claudeOn && !claudeDown() && !capped;
     if (!timedOut && wantsConnect(text, [erix.name, ...erix.heardAs]) && !asksErix) {
       connect = open && erix.status() !== "connected";
       t = fixed(!open ? "laptopOnly" : connect ? "connecting" : "connected");
@@ -325,9 +327,9 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
         // A bare yes, no or ok with nothing of Trishar's own waiting answers the conversation:
         // Claude reads it there, with what was said before. It can confirm nothing.
         const ownQuick = quick && quick.intent !== "confirm" && quick.intent !== "cancel";
-        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || ownQuick || capped || !claudeOn);
+        const mine = !timedOut && !awaited(s.erix, now) && Boolean(s.proposal || ownQuick || capped || !claudeOn || claudeDown());
         if (!mine) t = await erixTurn(erix, (s.erix ??= {}), timedOut ? { timeout: true } : { text }, lang, now, !capped, note);
-        if (t?.intent) own = { intent: t.intent, via: "claude", tokens: t.tokens };
+        if (t?.intent) own = { intent: t.intent, via: t.via ?? "claude", tokens: t.tokens };
         if (own || (mine && (!quick || quick.intent === "list_pending" || quick.intent === "set_reminder"))) {
           people = await erixPeople(erix, (s.erix ??= {}), now);
           note({ tool: "erix_crm_followups_due", result: "read" });
@@ -340,9 +342,17 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     }
     const u = t ? null : (own ?? (await understand(text, now, Boolean(s.proposal), !capped)));
     if (resets !== started) return { status: 409, body: { success: false, error: "The demo was reset. Please ask again.", code: "RESET" } };
+    // ERIX is not connected and the owner asks for what only ERIX does (a WhatsApp, a call, a note,
+    // a stage): Trishar says so and offers Connect ERIX, instead of its own help line. Nothing is sent.
+    let offerConnect = false;
+    if (u && !withErix && !timedOut && u.intent.intent === "unknown" && erixAction(text)) {
+      t = fixed(open ? "needsErix" : "laptopOnly", { via: u.via, tokens: u.tokens ?? { input: 0, output: 0 } });
+      offerConnect = open;
+    }
     const tokens = t?.tokens ?? u?.tokens;
     if (tokens) limits.spend(cost.claude(tokens.input, tokens.output));
     if (u?.notice) notices.push(u.notice);
+    if (claudeOn && claudeDown()) notices.push("Claude isn't answering right now, so Trishar is using its quick rules.");
 
     let saved = 0;
     let undone = 0;
@@ -457,6 +467,7 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
       erix: t ? { ask: t.ask ?? null, done: t.done ?? null, callId: t.callId ?? null } : null,
       listen: t?.listen ?? null,
       connect,
+      offerConnect, // the page shows a Connect ERIX button under the reply
     };
     // Times only, for the latency of a live turn: what was said never goes to the log.
     console.log(`turn: ${voiced ? `heard in ${heardMs} ms, ` : ""}answered in ${Date.now() - from} ms (${body.via})`);
@@ -553,7 +564,10 @@ function audioBody(c: Context, buf: Buffer) {
 
 // The /voices page's samples: fixed texts from public/voices/manifest.json in a listed voice,
 // made on first play and kept on disk. The fixed list bounds what the page can ever cost.
-type Manifest = { generated: string; replies: { id: string; lang: Lang; text: string }[]; voices: { value: string }[] };
+// A sample's lang is te or en, as Trishar speaks, or another Indian language Sarvam speaks (hi, ta,
+// ml, kn): those are heard on this page only, sent to Sarvam as e.g. hi-IN.
+type Manifest = { generated: string; replies: { id: string; lang: string; text: string }[]; voices: { value: string }[] };
+const SAMPLE_ONLY = new Set(["hi", "ta", "ml", "kn"]);
 let manifest: Manifest | null = null;
 try {
   manifest = JSON.parse(readFileSync("public/voices/manifest.json", "utf8"));
@@ -563,7 +577,7 @@ try {
 const making = new Map<string, Promise<Buffer>>();
 
 /** TTS audio kept on disk: read it, or make it once even when asked for twice at the same time. */
-function cachedTts(file: string, text: string, lang: Lang, v: Voice): Promise<Buffer> {
+function cachedTts(file: string, text: string, lang: Lang, v: Voice, extra: Record<string, unknown> = {}): Promise<Buffer> {
   try {
     return Promise.resolve(readFileSync(file));
   } catch {
@@ -572,7 +586,7 @@ function cachedTts(file: string, text: string, lang: Lang, v: Voice): Promise<Bu
   let job = making.get(file);
   if (!job) {
     if (limits.capped()) return Promise.reject(new SpeechError("capped"));
-    job = makeSample(file, text, lang, v);
+    job = makeSample(file, text, lang, v, extra);
     making.set(file, job);
     job.then(() => making.delete(file), () => making.delete(file));
     limits.spend(cost.tts(text.length, v.model));
@@ -580,8 +594,8 @@ function cachedTts(file: string, text: string, lang: Lang, v: Voice): Promise<Bu
   return job;
 }
 
-async function makeSample(file: string, text: string, lang: Lang, v: Voice): Promise<Buffer> {
-  const { res, stop } = await synthesize(text, lang, v);
+async function makeSample(file: string, text: string, lang: Lang, v: Voice, extra: Record<string, unknown>): Promise<Buffer> {
+  const { res, stop } = await synthesize(text, lang, v, extra);
   try {
     const audio = Buffer.from(await res.arrayBuffer());
     mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
@@ -602,7 +616,8 @@ app.get("/api/voice-sample", async (c) => {
   if (!voiceOn) return fail(c, 400, "Voice is off because SARVAM_API_KEY is missing.", "VOICE_OFF");
   const file = `${STORE_DIR}/voices/${manifest.generated.replace(/\D/g, "")}/${v.model.replace(/\W+/g, "-")}--${v.speaker}--${reply.id}.mp3`;
   try {
-    return audioBody(c, await cachedTts(file, reply.text, reply.lang, v));
+    const other = SAMPLE_ONLY.has(reply.lang);
+    return audioBody(c, await cachedTts(file, reply.text, reply.lang === "te" ? "te" : "en", v, other ? { language_code: `${reply.lang}-IN` } : {}));
   } catch (err) {
     const why = err instanceof SpeechError ? err.message : "failed";
     if (why === "capped") return fail(c, 429, "Today's spend limit is reached.", "CAPPED");
@@ -782,6 +797,13 @@ const sessionsPage = (c: Context) => {
 };
 app.get("/sessions", sessionsPage);
 app.get("/sessions/:id", sessionsPage);
+// The home screen (Trishar Console design): pending, reminders, what was done and ERIX, in English.
+// Laptop only, like the data it reads.
+app.get("/home", (c) => {
+  if (!local(c)) return c.text("Home opens only on the laptop that runs Trishar.", 403);
+  historyHeaders(c);
+  return c.html(readFileSync("public/home.html", "utf8"));
+});
 
 app.use("/*", serveStatic({ root: "./public" }));
 
@@ -794,6 +816,7 @@ serve({ fetch: app.fetch, port: PORT, hostname: "0.0.0.0" }, (info) => {
   console.log(`erix: ${erix.status()} (${erix.apiBase})`);
   if (ERIX_REMOTE) console.warn("erix: TRISHAR_ERIX_REMOTE=true, so anyone who can open this page through a tunnel can use the ERIX connection");
   console.log(`voice: ${voiceOn ? `on (${voice.model} ${voice.speaker})` : "off, SARVAM_API_KEY missing"}`);
+  if (voiceOn) console.log(`voice backups: ${BACKUPS.map((b) => b.name).join(", ") || "none (CARTESIA_API_KEY and ELEVENLABS_API_KEY are not set)"}`);
   if (!voiceValid) console.error("TTS_VOICE is not like bulbul:v4-flash/kavitha_te_conversation; using the default");
   console.log(`understanding: ${claudeOn ? "Claude, with quick rules for clear phrases" : "quick rules, ANTHROPIC_API_KEY missing"}`);
   void warmUp();

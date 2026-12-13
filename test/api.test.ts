@@ -179,6 +179,49 @@ test("text-to-speech failing or hanging: the text still arrives, audio fails fas
   reset();
 });
 
+test("backup voices: Sarvam down, Cartesia speaks; Cartesia down too, ElevenLabs speaks; all down, the page is told", async () => {
+  const keys = { CARTESIA_API_KEY: "test-cartesia-key-51d0", ELEVENLABS_API_KEY: "test-eleven-key-a3f2" };
+  const backed = await startApp(fake.url, { ...keys, CARTESIA_BASE_URL: fake.url, ELEVENLABS_BASE_URL: fake.url });
+  const speech = async () => {
+    const r = await (await say(backed.url, sid(), "which customers have pending follow-ups")).json();
+    return fetch(`${backed.url}/api/speech/${r.speechId}`);
+  };
+  try {
+    assert.match(backed.logs(), /voice backups: cartesia, elevenlabs/);
+    fake.backup.length = 0;
+    fake.mode.tts = "500";
+    let audio = await speech();
+    assert.equal(audio.status, 200, "Cartesia spoke");
+    assert.ok((await audio.arrayBuffer()).byteLength > 0);
+    assert.equal(fake.backup.length, 1);
+    const c = fake.backup[0];
+    assert.equal(c.path, "/tts/bytes");
+    assert.equal(c.headers.authorization, `Bearer ${keys.CARTESIA_API_KEY}`);
+    assert.equal(c.headers["cartesia-version"], "2026-08-14");
+    assert.deepEqual([c.body.model_id, c.body.language, (c.body.output_format as { container: string }).container], ["sonic-3.6", "en", "mp3"]);
+    assert.match(String(c.body.transcript), /Ramesh/);
+
+    fake.mode.cartesia = "500";
+    audio = await speech();
+    assert.equal(audio.status, 200, "ElevenLabs spoke");
+    const e = fake.backup.at(-1)!;
+    assert.match(e.path, /^\/v1\/text-to-speech\/[^/]+\/stream\?output_format=mp3_44100_128$/);
+    assert.equal(e.headers["xi-api-key"], keys.ELEVENLABS_API_KEY);
+    assert.deepEqual([e.body.model_id, e.body.language_code], ["eleven_v4_turbo", "en"]);
+
+    fake.mode.eleven = "500";
+    audio = await speech();
+    assert.equal(audio.status, 502, "no voice at all: the page shows the text and says voice is not working");
+    assert.equal((await audio.json()).code, "TTS_FAILED");
+    assert.match(backed.logs(), /trying cartesia[\s\S]*trying elevenlabs/);
+    assert.doesNotMatch(backed.logs(), /test-cartesia-key|test-eleven-key|Ramesh/, "no key and no reply text in the log");
+  } finally {
+    Object.assign(fake.mode, { cartesia: "ok", eleven: "ok" });
+    reset();
+    await backed.stop();
+  }
+});
+
 test("Guard's table: a reminder is saved at once, checked, exactly once; a yes or no after it saves nothing", async () => {
   reset();
   const s = sid();
@@ -255,6 +298,10 @@ test("sessions: each keeps its own conversation, a reload gets it back, and the 
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("x-robots-tag"), "noindex");
   assert.equal((await fetch(`${app.url}/api/history`)).status, 400, "no session key, no history");
+  const home = await fetch(`${app.url}/home`);
+  assert.equal(home.status, 200);
+  assert.match(await home.text(), /Pending follow-ups[\s\S]*Saved reminders[\s\S]*Done for you[\s\S]*Your hands/, "the home page, in English");
+  assert.equal((await fetch(`${app.url}/home`, { headers: { "x-forwarded-for": "203.0.113.9" } })).status, 403, "home is laptop only");
 });
 
 test("slow line: the mic opening warms the line to Sarvam, and a stuck voice start is tried once more", async () => {
@@ -273,6 +320,27 @@ test("slow line: the mic opening warms the line to Sarvam, and a stuck voice sta
   assert.equal(fake.calls.tts - tts, 2, "tried once more");
   assert.ok(audio.ms < 4000, `took ${audio.ms} ms`);
   reset();
+});
+
+test("Claude down: the turn still answers from Trishar's rules, and for a minute Claude is not even tried", async () => {
+  const down = await startApp(fake.url, { CLAUDE_DOWN_MS: "60000" });
+  try {
+    fake.mode.claude = "500";
+    const s = sid();
+    const long = "could you please tell me which of my customers still have pending follow-ups today"; // too long for the quick path
+    const first = await final(await say(down.url, s, long));
+    assert.equal(first.via, "rules");
+    assert.match(first.display, /due today/i);
+    const calls = fake.calls.claude;
+    const second = await timed(say(down.url, s, long).then(final));
+    assert.equal(fake.calls.claude, calls, "Claude is not tried again within the minute");
+    assert.equal(second.value.via, "rules");
+    assert.match(second.value.notice ?? "", /Claude isn't answering/);
+    assert.ok(second.ms < 1500, `took ${second.ms} ms`);
+  } finally {
+    reset();
+    await down.stop();
+  }
 });
 
 test("double tap: a second turn for the same session while one is running is refused", async () => {
@@ -307,6 +375,11 @@ test("voices page samples: only listed voices and replies, made once then served
   assert.equal((await fetch(url)).status, 200);
   assert.equal(fake.calls.tts, before + 1, "second play comes from disk");
   assert.equal((await fetch(url, { headers: { range: "bytes=0-1" } })).status, 206);
+  for (const lang of ["hi", "ta", "ml", "kn"]) {
+    const sample = await fetch(`${app.url}/api/voice-sample?voice=${encodeURIComponent("bulbul:v4-flash/kavitha_te_conversation")}&reply=list-${lang}`);
+    assert.equal(sample.status, 200, `${lang} sample plays`);
+    assert.equal(fake.languages.at(-1), `${lang}-IN`, `${lang} sample is made in ${lang}-IN`);
+  }
   assert.equal((await fetch(`${app.url}/api/voice-sample?voice=bulbul:v3/nobody&reply=list-te`)).status, 404);
   assert.equal((await fetch(`${app.url}/api/voice-sample?voice=${encodeURIComponent("bulbul:v3/anand")}&reply=anything`)).status, 404);
 });

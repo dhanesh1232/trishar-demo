@@ -6,29 +6,40 @@
   <meta name="robots" content="noindex">
   <meta name="referrer" content="no-referrer">
   <title>Session history · Trishar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/console.css">
   <style>
-    :root { color-scheme: light dark; --muted: #6b7280; --line: #d1d5db; --r: 12px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-    body { margin: 0 auto; max-width: 760px; padding: 16px; line-height: 1.5; }
-    h1 { margin: 8px 0; font-size: 1.5rem; line-height: 2rem; }
+    h1 { margin: 0; font-size: 28px; line-height: 1.2; }
+    main > .muted { margin: -12px 0 0; }
     a { color: inherit; }
-    a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-    ol { list-style: none; margin: 0; padding: 0; }
-    .muted { color: var(--muted); font-size: .875rem; }
-    .back { display: inline-flex; align-items: center; min-height: 48px; }
-    .session a { display: block; min-height: 48px; margin-bottom: 8px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r); text-decoration: none; }
-    .turn { padding: 12px 0; border-bottom: 1px solid var(--line); }
+    ol { list-style: none; margin: 0; padding: 0; max-width: 860px; }
+    .back { display: inline-flex; align-items: center; min-height: 48px; color: var(--accent); font-weight: 600; text-decoration: none; }
+    .session a { display: block; min-height: 48px; margin-bottom: 10px; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 22px; text-decoration: none; }
+    .session a:hover { border-color: var(--accent); }
+    .turn { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 12px 16px; margin-bottom: 10px; }
     .turn p { margin: 4px 0; overflow-wrap: anywhere; }
     .who { font-weight: 600; }
-    .err { color: #b91c1c; }
+    .err { color: var(--warn); }
   </style>
 </head>
 <body>
+  <div class="shell">
+  <nav aria-label="Main">
+    <span class="logo"><i aria-hidden="true"></i>Trishar</span>
+    <a href="/home">Home</a>
+    <a href="/">Talk</a>
+    <a href="/sessions" aria-current="page">Sessions</a>
+    <a href="/voices">Voice</a>
+  </nav>
   <main>
     <a class="back" id="back" href="/sessions" hidden>← All sessions</a>
     <h1 id="title">Session history</h1>
     <p class="muted" id="sub">Each browser tab is one session. Only this laptop can open this page.</p>
     <div id="out" aria-live="polite"><p class="muted">Loading…</p></div>
   </main>
+  </div>
   <script>
     const $ = (id) => document.getElementById(id);
     const el = (tag, cls, ...kids) => {
