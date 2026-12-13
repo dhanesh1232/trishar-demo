@@ -273,6 +273,7 @@
     #activity .done .is { color: var(--ok); }
     #activity .not_permitted .is, #activity .refused .is, #activity .failed .is { color: var(--danger); }
     .side-foot { display: flex; justify-content: center; }
+    .side-foot a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 16px; color: var(--muted); font-size: .8125rem; text-underline-offset: 3px; }
     .side-foot button { min-height: 48px; padding: 0 16px; border: 0; background: none; color: var(--muted); font-size: .8125rem; text-decoration: underline; text-underline-offset: 3px; }
     #sheet { width: 100%; max-width: 560px; max-height: 85dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: var(--r) var(--r) 0 0; background: var(--bg); color: var(--text); box-shadow: var(--sh-2); }
     #sheet::backdrop { background: rgb(10 14 12 / 45%); }
@@ -352,6 +353,7 @@
         <p class="empty" id="anone">Nothing yet. Everything Trishar reads or does in ERIX is listed here.</p>
       </section>
       <footer class="side-foot">
+        <a href="/sessions" id="history" target="_blank" rel="noopener">Session history</a>
         <button type="button" id="reset">Reset demo</button>
       </footer>
     </aside>
@@ -371,8 +373,20 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const log = $("log"), chips = $("chips"), mic = $("mic"), input = $("text"), send = $("send"), player = $("player"), state = $("state");
-    // Random hex id per page load; works on plain http too, where crypto.randomUUID does not.
-    const sid = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    // One random hex id per browser tab: a reload keeps the conversation; a new tab, or Reset, starts a new one.
+    // Works on plain http too, where crypto.randomUUID does not. Without storage, each load is a new session.
+    const SID_KEY = "trishar.session";
+    const sid = (() => {
+      const fresh = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      try {
+        const kept = sessionStorage.getItem(SID_KEY);
+        if (kept && /^[0-9a-f]{32}$/.test(kept)) return kept;
+        sessionStorage.setItem(SID_KEY, fresh);
+      } catch {
+        // storage blocked: this load is its own session
+      }
+      return fresh;
+    })();
     const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
     const SUGGESTIONS = ["Which customers have pending follow-ups?", "Pending follow-ups ఎవరికి ఉన్నాయి?", "Set reminder for them tomorrow at 10 am"];
     // Listening: stop after this much quiet once speech has started, give up if no speech at
@@ -1068,6 +1082,11 @@
       if (!confirm("Reset the demo? Saved reminders are cleared and the conversation starts again.")) return;
       try {
         await api("/api/reset", { method: "POST", headers: { "x-session": sid } });
+        try {
+          sessionStorage.removeItem(SID_KEY); // the old conversation stays in Session history
+        } catch {
+          // storage blocked: the reload is a new session anyway
+        }
         location.reload();
       } catch (err) {
         $("reset").textContent = err.code === "LOCAL_ONLY" ? err.message : `${err.message} Tap to try again.`; // trying again on a phone never works
@@ -1075,6 +1094,24 @@
     };
 
     document.querySelectorAll("#empty [data-say]").forEach((b) => (b.onclick = () => turn(b.dataset.say)));
+
+    // After a reload: this tab's conversation so far, drawn again from the server's copy.
+    async function loadHistory() {
+      try {
+        const { turns } = await api("/api/history", { headers: { "x-session": sid } });
+        if (!turns.length) return;
+        $("empty").hidden = true;
+        for (const t of turns) {
+          log.append(el("li", "me", t.said));
+          const li = el("li", "bot", t.reply);
+          li.lang = t.lang;
+          log.append(li);
+        }
+        log.lastElementChild.scrollIntoView({ block: "end" });
+      } catch {
+        bubble("note", "The earlier conversation couldn't be loaded. New messages still work.");
+      }
+    }
 
     // Until the server has warmed up, the page says so and its buttons wait.
     async function whenReady() {
@@ -1097,8 +1134,10 @@
       loadReminders();
       loadErix();
       loadActivity();
+      const history = loadHistory();
       try {
         const s = await whenReady();
+        await history; // the earlier conversation is on screen before a new message can go below it
         const banners = [];
         if (s.capped) banners.push("Today's spend limit is reached: text-only demo mode until midnight.");
         if (s.claudeMissing) banners.push("Demo mode: ANTHROPIC_API_KEY missing, so replies use quick rules. Add it to .env.");

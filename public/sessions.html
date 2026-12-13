@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Session history · Trishar</title>
+  <style>
+    :root { color-scheme: light dark; --muted: #6b7280; --line: #d1d5db; --r: 12px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin: 0 auto; max-width: 760px; padding: 16px; line-height: 1.5; }
+    h1 { margin: 8px 0; font-size: 1.5rem; line-height: 2rem; }
+    a { color: inherit; }
+    a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    ol { list-style: none; margin: 0; padding: 0; }
+    .muted { color: var(--muted); font-size: .875rem; }
+    .back { display: inline-flex; align-items: center; min-height: 48px; }
+    .session a { display: block; min-height: 48px; margin-bottom: 8px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r); text-decoration: none; }
+    .turn { padding: 12px 0; border-bottom: 1px solid var(--line); }
+    .turn p { margin: 4px 0; overflow-wrap: anywhere; }
+    .who { font-weight: 600; }
+    .err { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" id="back" href="/sessions" hidden>← All sessions</a>
+    <h1 id="title">Session history</h1>
+    <p class="muted" id="sub">Each browser tab is one session. Only this laptop can open this page.</p>
+    <div id="out" aria-live="polite"><p class="muted">Loading…</p></div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, cls, ...kids) => {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      e.append(...kids);
+      return e;
+    };
+    const fmt = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    const at = (iso) => fmt.format(new Date(iso));
+    const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    const count = (n) => `${n} ${n === 1 ? "message" : "messages"}`;
+    async function get(url) {
+      const res = await fetch(url, { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.success) throw new Error(body.error || "Couldn't load. Reload the page.");
+      return body;
+    }
+
+    // /sessions lists every session; /sessions/<id> shows one. Text is set as text, never as HTML.
+    const id = location.pathname.split("/")[2] ?? "";
+    (async () => {
+      try {
+        if (!id) {
+          const { sessions } = await get("/api/sessions");
+          if (!sessions.length) return $("out").replaceChildren(el("p", "muted", "No sessions yet. Talk to Trishar, then come back here."));
+          $("out").replaceChildren(
+            el("ol", "", ...sessions.map((s) => {
+              const a = el("a", "", el("strong", "", `Session ${s.id.slice(0, 6)}`), el("br"), el("span", "muted", `${at(s.started)} to ${at(s.last)} · ${count(s.turns)}`), el("br"), `“${s.first}”`);
+              a.href = `/sessions/${s.id}`;
+              return el("li", "session", a);
+            })),
+          );
+          return;
+        }
+        $("back").hidden = false;
+        $("title").textContent = `Session ${id.slice(0, 6)}`;
+        const { turns } = await get(`/api/sessions/${encodeURIComponent(id)}`);
+        $("sub").textContent = `${count(turns.length)} · started ${at(turns[0].at)}`;
+        $("out").replaceChildren(
+          el("ol", "", ...turns.map((t) => {
+            const took = t.ms ? ` · ${t.ms.heard !== undefined ? `heard in ${secs(t.ms.heard)}, ` : ""}answered in ${secs(t.ms.answered)}` : "";
+            const reply = el("p", "", el("span", "who", "Trishar: "), t.reply);
+            reply.lang = t.lang;
+            const did = t.did.map((d) => `${d.tool} ${d.result}${d.who ? ` (${d.who})` : ""}`).join("; ");
+            return el("li", "turn", el("p", "muted", `${at(t.at)}${took} · ${t.via}`), el("p", "", el("span", "who", "You: "), t.said), reply, ...(did ? [el("p", "muted", `Did: ${did}`)] : []));
+          })),
+        );
+      } catch (err) {
+        $("out").replaceChildren(el("p", "err", err.message));
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -227,6 +227,36 @@ test("move by voice: the saved reminder gets its new time on disk, and undo puts
   assert.deepEqual(await ravi(), was, "the old time is back on disk");
 });
 
+test("sessions: each keeps its own conversation, a reload gets it back, and the history page is laptop only", async () => {
+  reset();
+  const a = sid();
+  const b = sid();
+  await final(await say(app.url, a, "Which customers have pending follow-ups?"));
+  await final(await say(app.url, a, "Set reminder for them tomorrow at 7 am"));
+  await final(await say(app.url, b, "my number is 9000012345, show my reminders"));
+  const history = async (key: string) => (await fetch(`${app.url}/api/history`, { headers: { "x-session": key } })).json();
+  const mine = await history(a);
+  assert.deepEqual(mine.turns.map((t: { said: string }) => t.said), ["Which customers have pending follow-ups?", "Set reminder for them tomorrow at 7 am"]);
+  assert.deepEqual(mine.turns[1].did.map((d: { result: string }) => d.result), ["done"]);
+  assert.ok(mine.turns.every((t: { ms: { answered: number } }) => t.ms.answered >= 0), "each turn keeps how long it took");
+  assert.ok(!JSON.stringify(mine).includes(a), "the session key is never sent back");
+  const theirs = await history(b);
+  assert.equal(theirs.turns.length, 1, "another session's conversation is its own");
+  assert.match(theirs.turns[0].said, /•••345/);
+  assert.doesNotMatch(JSON.stringify(theirs), /9000012345/, "a phone number is kept masked");
+
+  const { sessions } = await (await fetch(`${app.url}/api/sessions`)).json();
+  assert.ok([mine.id, theirs.id].every((id: string) => sessions.some((s: { id: string }) => s.id === id)));
+  const one = await (await fetch(`${app.url}/api/sessions/${mine.id}`)).json();
+  assert.equal(one.turns.length, 2);
+  assert.equal((await fetch(`${app.url}/api/sessions/0000000000000000`)).status, 404);
+  assert.equal((await fetch(`${app.url}/api/sessions`, { headers: { "x-forwarded-for": "203.0.113.9" } })).status, 403, "laptop only");
+  const page = await fetch(`${app.url}/sessions/${mine.id}`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("x-robots-tag"), "noindex");
+  assert.equal((await fetch(`${app.url}/api/history`)).status, 400, "no session key, no history");
+});
+
 test("double tap: a second turn for the same session while one is running is refused", async () => {
   reset();
   fake.mode.claude = "hang";

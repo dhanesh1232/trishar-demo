@@ -5,7 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { record, recent, type Did } from "./core/memory.ts";
+import { keepTurn, record, recent, sessionId, sessionList, turnsOf, type Did } from "./core/memory.ts";
 import { claudeOn, namesReady, naming, spokenNames } from "./ai/claude.ts";
 import { afterWake, askClaude, fast, needsClaude, neutral, rules, understand, wantsConnect, type Understood } from "./core/intent.ts";
 import { AppError, ReconnectError } from "./connectors/base.ts";
@@ -30,6 +30,7 @@ const PORT = num("PORT", 3000);
 const STORE_DIR = process.env.STORE_DIR || "store";
 const STORE = `${STORE_DIR}/reminders.json`;
 const ACTIVITY = `${STORE_DIR}/activity.jsonl`; // the owner's record of what Trishar did with ERIX
+const HISTORY = `${STORE_DIR}/sessions`; // each session's conversation, one file per session
 const MAX_AUDIO = 5 * 1024 * 1024;
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/mpeg"]);
 // A message, or the page saying that nobody answered a read-back in time.
@@ -302,7 +303,8 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     // "ok" or "yes" carries no language, and neither does the answer to "why should I call?":
     // keep the one the owner was already using.
     const lang: Lang = s.lang && (timedOut || neutral(text) || s.erix?.asking) ? s.lang : rules(text, now).lang;
-    const note = (did: Did) => record(ACTIVITY, text || "(no answer)", did, now);
+    const dids: Did[] = []; // what this turn did, for its session's history
+    const note = (did: Did) => (dids.push(did), record(ACTIVITY, text || "(no answer)", did, now));
     const fixed = (key: string, more: Partial<Turn> = {}): Turn => ({ reply: erixSay(lang, key), lang, via: "rules", listen: null, tokens: { input: 0, output: 0 }, ...more });
     let t: Turn | null = null; // ERIX's answer to this turn, when it has one
     let connect = false;
@@ -458,6 +460,15 @@ async function turn(c: Context, sid: string, hold: (work: Promise<unknown>) => v
     };
     // Times only, for the latency of a live turn: what was said never goes to the log.
     console.log(`turn: ${voiced ? `heard in ${heardMs} ms, ` : ""}answered in ${Date.now() - from} ms (${body.via})`);
+    keepTurn(HISTORY, sid, {
+      at: now.toISOString(),
+      said: timedOut ? "(no answer)" : text,
+      reply: reply.display,
+      via: body.via,
+      lang: said,
+      did: dids,
+      ms: { ...(voiced ? { heard: heardMs } : {}), answered: Date.now() - from },
+    });
     return { status: 200, body };
   };
 
@@ -714,6 +725,57 @@ app.post("/api/demo-check", async (c) => {
 });
 
 app.get("/voices", (c) => c.redirect("/voices.html"));
+// This tab's conversation, drawn again after a reload. Only the holder of the session key gets it.
+app.get("/api/history", (c) => {
+  const key = c.req.header("x-session") ?? "";
+  if (!/^[0-9a-f]{32}$/.test(key)) return fail(c, 400, "Missing or bad session id. Reload the page.", "BAD_SESSION");
+  c.header("cache-control", "no-store");
+  try {
+    return c.json({ success: true, id: sessionId(key), turns: turnsOf(HISTORY, sessionId(key)) ?? [] });
+  } catch {
+    console.error("history: unreadable");
+    return fail(c, 500, "The earlier conversation couldn't be read. New messages still work.", "HISTORY_UNREADABLE");
+  }
+});
+
+// Every session's conversation, for the history page. Laptop only: it holds every visitor's words.
+const historyHeaders = (c: Context) => {
+  c.header("cache-control", "no-store");
+  c.header("x-robots-tag", "noindex");
+  c.header("referrer-policy", "no-referrer");
+};
+app.get("/api/sessions", (c) => {
+  if (!local(c)) return fail(c, 403, "Session history opens only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  historyHeaders(c);
+  try {
+    return c.json({ success: true, sessions: sessionList(HISTORY) });
+  } catch {
+    console.error("history: unreadable");
+    return fail(c, 500, "Session history couldn't be read. Reload the page.", "HISTORY_UNREADABLE");
+  }
+});
+app.get("/api/sessions/:id", (c) => {
+  if (!local(c)) return fail(c, 403, "Session history opens only on the laptop that runs Trishar.", "LOCAL_ONLY");
+  historyHeaders(c);
+  let turns;
+  try {
+    turns = turnsOf(HISTORY, c.req.param("id"));
+  } catch {
+    console.error("history: unreadable");
+    return fail(c, 500, "This session couldn't be read. Reload the page.", "HISTORY_UNREADABLE");
+  }
+  if (!turns) return fail(c, 404, "No session with this id.", "NOT_FOUND");
+  return c.json({ success: true, id: c.req.param("id"), turns });
+});
+// The history page: the list at /sessions, one session at /sessions/<id>. The page reads its data from the routes above.
+const sessionsPage = (c: Context) => {
+  if (!local(c)) return c.text("Session history opens only on the laptop that runs Trishar.", 403);
+  historyHeaders(c);
+  return c.html(readFileSync("public/sessions.html", "utf8"));
+};
+app.get("/sessions", sessionsPage);
+app.get("/sessions/:id", sessionsPage);
+
 app.use("/*", serveStatic({ root: "./public" }));
 
 // IPv4 on purpose. ERIX returns the owner to http://127.0.0.1:<port>/erix/callback, and WSL2

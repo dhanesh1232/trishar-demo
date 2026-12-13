@@ -368,6 +368,31 @@ await check("Reset demo (from the phone's sheet): asks first, then reminders are
   }
 });
 
+await check("Reload keeps this tab's conversation; a new tab starts its own; Session history shows it", async () => {
+  const { browser, page } = await open();
+  try {
+    await typeIn(page, "Which customers have pending follow-ups?");
+    await idle(page);
+    await page.reload();
+    await page.waitForSelector("#log li.me", { timeout: 10_000 });
+    const said = await page.locator("#log li.me").first().textContent();
+    must(said === "Which customers have pending follow-ups?", `after reload: ${said}`);
+    must(await page.locator("#empty").isHidden(), "the empty screen shows over the conversation");
+    const tab = await page.context().newPage();
+    await tab.goto(app.url);
+    await tab.waitForFunction(() => !(document.getElementById("send") as HTMLButtonElement).disabled, null, { timeout: 15_000 });
+    must((await tab.locator("#log li.me").count()) === 0, "a new tab shows another tab's conversation");
+    await tab.goto(`${app.url}/sessions`);
+    await tab.click(".session a >> nth=0", { timeout: 5000 });
+    await tab.waitForSelector(".turn", { timeout: 5000 });
+    const shown = (await tab.locator(".turn").first().textContent()) ?? "";
+    must(shown.includes("Which customers have pending follow-ups?"), `history page: ${shown}`);
+    return `reload kept "${said}"; a new tab started empty; the history page shows the session`;
+  } finally {
+    await browser.close();
+  }
+});
+
 await check("Starting up: the page says Getting ready and its buttons wait until the server is warm", async () => {
   fake.mode.tts = "hang"; // warm-up waits out the 5 s TTS timeout
   const calls = fake.calls.tts;
