@@ -4,7 +4,7 @@
 // tools and words; this file decides what happens.
 import type { Did } from "./memory.ts";
 import { erixExplain, erixTalk, HIDDEN_INPUTS, learnNames, REMINDER_TOOL, SAVED_TOOL } from "../ai/claude.ts";
-import { askClaude, negative, okPhrase, otherAction, plainNo, plainYes, rules } from "./intent.ts";
+import { acknowledged, askClaude, negative, okPhrase, otherAction, plainNo, plainYes, rules } from "./intent.ts";
 import { AppError, ReconnectError, Refused, type Connector } from "../connectors/base.ts";
 import { callEndSaid, erixSay, switchFor, type Customer, type Intent, type Lang, type Reply } from "./flow.ts";
 import { callResult, names, people, read, tells, type CallEnded } from "./mark.ts";
@@ -33,6 +33,7 @@ export type ErixSession = {
   call?: { id: string; leadId: string; who: string; until: number }; // a call Trishar started
   last?: { id: string; who: string }; // that call once it is no longer followed, so "last call result?" can still be read
   recent?: string[]; // the last few things said, so "send him that template" has something to point at
+  done?: { kind: Kind; who: string; what: string; at: string }[]; // what this session did after a yes, so "did you send it?" is answered truly
 };
 export type Card = { kind: Kind; who: string; what: string };
 export type Turn = {
@@ -88,7 +89,8 @@ const known = (s: ErixSession, app: Connector) => {
     (focus ? `\n${wrap("lead in focus", { id: s.focus, name: focus.name })}` : "") +
     (s.asking ? `\n${wrap("Trishar just asked the owner", { question: "what to say on WhatsApp", leadId: s.asking.leadId, lead: s.asking.who })}` : "") +
     (s.call ? `\n${wrap("call in progress", { callId: s.call.id, lead: s.call.who })}` : s.last ? `\n${wrap("last call", { callId: s.last.id, lead: s.last.who })}` : "") +
-    (s.recent?.length ? `\n${wrap("earlier in this conversation", s.recent)}` : "")
+    (s.recent?.length ? `\n${wrap("earlier in this conversation", s.recent)}` : "") +
+    (s.done?.length ? `\n${wrap("done in this session, after the owner's yes", s.done)}` : "")
   );
 };
 
@@ -205,6 +207,7 @@ async function answerOf(text: string, now: Date, claude: boolean, tokens: Turn["
   const said = okPhrase(text); // "sure, no problem" is a yes: its "no" is not a no
   if (negative(said)) return "no";
   if (rules(said, now).intent === "cancel") return "no";
+  if (acknowledged(said)) return "other"; // "Yeah, got it" after "Calling Dhanesh now" is not a yes to a note (13 Dec 2026)
   if (plainYes(said, kind)) return "yes";
   if (otherAction(said, kind)) return "other"; // never a yes, whatever a model reads: another action was asked for
   if (!claude) return "other";
@@ -254,6 +257,7 @@ export async function erixTurn(app: Connector, s: ErixSession, said: Said, lang:
           s.last = { id: did.callId, who: waiting.who };
         }
         log({ tool: waiting.tool, result: "done", answer: "yes", who: done.who, what: done.what });
+        s.done = [...(s.done ?? []), { kind: waiting.kind, who: done.who, what: done.what.slice(0, 300), at: now.toISOString() }].slice(-10);
         return turn(erixSay(lang, SENT[waiting.kind], done), { done, callId: did.callId });
       }
     }

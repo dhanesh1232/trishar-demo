@@ -48,14 +48,15 @@
   </style>
 </head>
 <body>
-  <div class="shell">
-  <nav aria-label="Main">
-    <span class="logo"><i aria-hidden="true"></i>Trishar</span>
-    <a href="/home">Home</a>
-    <a href="/">Talk</a>
-    <a href="/sessions">Sessions</a>
-    <a href="/voices" aria-current="page">Voice</a>
-  </nav>
+  <header class="bar">
+    <a class="logo" href="/"><i aria-hidden="true"></i>Trishar</a>
+    <nav aria-label="Pages">
+      <a href="/">Talk</a>
+      <a href="/sessions">History</a>
+      <a href="/voices" aria-current="page">Voices</a>
+      <a href="/apps">Connected apps</a>
+    </nav>
+  </header>
   <main>
     <h1>Trishar voices</h1>
     <p>Replies in Telugu and English, as Trishar speaks them, and a sample line in Hindi, Tamil, Malayalam and Kannada, in every listed Sarvam voice. Listen and pick by ear; nothing is pre-picked. Each sample is made on its first play (about 2 seconds) and kept, so a second play is instant and costs nothing.</p>
@@ -68,7 +69,6 @@
     <p>"Heard back" is how much of a Telugu test line Sarvam's speech-to-text got right from each voice. All scored about the same, so it does not rank them.</p>
     <div class="grid" id="v3"></div>
   </main>
-  </div>
   <script>
     const $ = (id) => document.getElementById(id);
     const player = new Audio();

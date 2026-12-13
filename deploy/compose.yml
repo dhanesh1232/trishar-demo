@@ -1,0 +1,42 @@
+# Public Trishar on its own VM: https://trishar.ecodrix.com. Run deploy/setup.sh, not this file directly.
+# Caddy is the only thing that listens on the internet; Trishar has no published port.
+services:
+  trishar:
+    build: ..
+    env_file: ../.env
+    environment:
+      # Behind Caddy the laptop-only routes must stay shut, whatever .env says.
+      TRISHAR_ERIX_REMOTE: "false"
+    volumes:
+      - store:/app/store
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 90s
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      # Compose stops here if either is missing, so the gate can never start open.
+      TRISHAR_PASSCODE: ${TRISHAR_PASSCODE:?run deploy/setup.sh}
+      TRISHAR_GATE_TOKEN: ${TRISHAR_GATE_TOKEN:?run deploy/setup.sh}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./gate:/srv/gate:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - trishar
+    restart: unless-stopped
+
+volumes:
+  store:
+  caddy_data:
+  caddy_config:

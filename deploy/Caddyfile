@@ -1,0 +1,29 @@
+# HTTPS is automatic (Let's Encrypt). Nobody reaches Trishar without the passcode cookie.
+trishar.ecodrix.com {
+	encode zstd gzip
+
+	route {
+		# The passcode page sends the code in a header. A right code gets a cookie that holds a
+		# separate random token, so the passcode itself is never stored in the browser.
+		@pass {
+			path /__gate
+			method POST
+			header X-Passcode {$TRISHAR_PASSCODE}
+		}
+		header @pass Set-Cookie "trishar_gate={$TRISHAR_GATE_TOKEN}; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Lax"
+		respond @pass 204
+		respond /__gate 401
+
+		@in header Cookie *trishar_gate={$TRISHAR_GATE_TOKEN}*
+		reverse_proxy @in trishar:3000 {
+			# Trishar counts per-device limits by this header; set here so a visitor cannot fake it.
+			header_up Cf-Connecting-Ip {remote_host}
+		}
+
+		# Everyone else sees only the passcode page.
+		header Cache-Control "no-store"
+		rewrite * /index.html
+		root * /srv/gate
+		file_server
+	}
+}

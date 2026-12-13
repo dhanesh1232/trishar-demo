@@ -159,6 +159,17 @@ test("a phrase for Claude gets a first line at once with a filler sound; a keywo
   reset();
 });
 
+test("without ERIX, the pending list says it is sample customers, and that ERIX connects only on the owner's laptop", async () => {
+  reset();
+  const en = await (await say(app.url, sid(), "which customers have pending follow-ups")).json();
+  assert.match(en.display, /Ramesh[\s\S]*These are sample customers\. ERIX connects only on the owner's laptop\.$/);
+  const te = await (await say(app.url, sid(), "Pending follow-ups evariki unnayi")).json();
+  assert.match(te.display, /ఇవి sample customers\. ERIX owner laptop లో మాత్రమే connect అవుతుంది\.$/);
+  assert.equal((await (await fetch(`${app.url}/api/pending`)).json()).source, "demo", "the card is told the list is the demo's");
+  const page = await (await fetch(`${app.url}/`)).text();
+  assert.match(page, /id="psample" hidden>Sample customers\. ERIX connects only on the owner's laptop\./);
+});
+
 test("text-to-speech failing or hanging: the text still arrives, audio fails fast, retry works", async () => {
   fake.mode.tts = "500";
   const r = await (await say(app.url, sid(), "which customers have pending follow-ups")).json();
@@ -298,10 +309,15 @@ test("sessions: each keeps its own conversation, a reload gets it back, and the 
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("x-robots-tag"), "noindex");
   assert.equal((await fetch(`${app.url}/api/history`)).status, 400, "no session key, no history");
-  const home = await fetch(`${app.url}/home`);
-  assert.equal(home.status, 200);
-  assert.match(await home.text(), /Pending follow-ups[\s\S]*Saved reminders[\s\S]*Done for you[\s\S]*Your hands/, "the home page, in English");
-  assert.equal((await fetch(`${app.url}/home`, { headers: { "x-forwarded-for": "203.0.113.9" } })).status, 403, "home is laptop only");
+  const apps = await fetch(`${app.url}/apps`);
+  assert.equal(apps.status, 200);
+  assert.match(await apps.text(), /Connected apps[\s\S]*ERIX[\s\S]*What Trishar did/, "the connected apps page, in English");
+  assert.equal((await fetch(`${app.url}/apps`, { headers: { "x-forwarded-for": "203.0.113.9" } })).status, 403, "connected apps are laptop only");
+  // Every page carries the same tabs: Talk, History, Voices, Connected apps.
+  for (const path of ["/", "/sessions", "/voices.html", "/apps"]) {
+    const html = await (await fetch(`${app.url}${path}`)).text();
+    assert.match(html, /href="\/"[^>]*>Talk<[\s\S]*href="\/sessions"[^>]*>History<[\s\S]*href="\/voices"[^>]*>Voices<[\s\S]*href="\/apps"[^>]*>Connected apps</, `${path} has the tabs`);
+  }
 });
 
 test("slow line: the mic opening warms the line to Sarvam, and a stuck voice start is tried once more", async () => {

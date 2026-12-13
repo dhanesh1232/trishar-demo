@@ -25,21 +25,21 @@
   </style>
 </head>
 <body>
-  <div class="shell">
-  <nav aria-label="Main">
-    <span class="logo"><i aria-hidden="true"></i>Trishar</span>
-    <a href="/home">Home</a>
-    <a href="/">Talk</a>
-    <a href="/sessions" aria-current="page">Sessions</a>
-    <a href="/voices">Voice</a>
-  </nav>
-  <main>
+  <header class="bar">
+    <a class="logo" href="/"><i aria-hidden="true"></i>Trishar</a>
+    <nav aria-label="Pages">
+      <a href="/">Talk</a>
+      <a href="/sessions" aria-current="page">History</a>
+      <a href="/voices">Voices</a>
+      <a href="/apps">Connected apps</a>
+    </nav>
+  </header>
+  <main class="page">
     <a class="back" id="back" href="/sessions" hidden>← All sessions</a>
     <h1 id="title">Session history</h1>
     <p class="muted" id="sub">Each browser tab is one session. Only this laptop can open this page.</p>
     <div id="out" aria-live="polite"><p class="muted">Loading…</p></div>
   </main>
-  </div>
   <script>
     const $ = (id) => document.getElementById(id);
     const el = (tag, cls, ...kids) => {
